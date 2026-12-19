@@ -1,0 +1,160 @@
+.auth-content form {
+  margin-top: 24px;
+}
+
+.auth-username input {
+  font-size: 1.05rem;
+}
+
+.pin-entry {
+  display: grid;
+  gap: 12px;
+}
+
+.pin-display {
+  min-height: 64px !important;
+  padding-left: calc(12px + .48em) !important;
+  border: 2px solid #cadbd6 !important;
+  background: #f8fbfa !important;
+  text-align: center;
+  font-size: 1.65rem !important;
+  font-weight: 700;
+  letter-spacing: .48em;
+}
+
+.pin-display:focus {
+  border-color: #4b927f !important;
+}
+
+.pin-status {
+  min-height: 20px;
+  text-align: center;
+}
+
+.pin-pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.pin-pad button {
+  min-height: 64px;
+  border: 1px solid #d7e4df;
+  border-radius: 14px;
+  background: #edf4f1;
+  font-size: 1.35rem;
+  font-weight: 650;
+}
+
+.pin-pad button:hover {
+  background: #e1ede8;
+}
+
+.pin-pad button:active {
+  background: #cfe2da;
+  transform: scale(.98);
+}
+
+.pin-pad .pin-action {
+  color: #526d66;
+  font-size: .875rem;
+}
+
+.pin-pad .pin-backspace {
+  font-size: 1.35rem;
+}
+
+.auth-submit {
+  min-height: 56px;
+  font-size: 1.05rem;
+}
+
+@media (max-width: 1366px), (pointer: coarse) {
+  .auth-page {
+    min-height: 100dvh;
+  }
+
+  .auth-content {
+    width: 100%;
+    max-width: 520px;
+    margin: auto;
+    padding: 32px;
+  }
+
+  .auth-content h2 {
+    font-size: 2rem;
+  }
+
+  .auth-content > .muted {
+    font-size: 1rem;
+  }
+
+  .auth-content form {
+    gap: 14px;
+  }
+
+  .auth-content .field input {
+    min-height: 56px;
+  }
+
+  .pin-pad button {
+    min-height: 68px;
+    font-size: 1.5rem;
+  }
+
+  .auth-submit {
+    min-height: 60px;
+  }
+}
+
+@media (max-height: 820px) and (min-width: 700px) {
+  .auth-content {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .auth-content h2 {
+    margin-bottom: 5px;
+    font-size: 1.75rem;
+  }
+
+  .auth-content form {
+    gap: 8px;
+    margin-top: 12px;
+  }
+
+  .auth-content .field {
+    gap: 5px;
+  }
+
+  .auth-content .field input,
+  .pin-display {
+    min-height: 52px !important;
+  }
+
+  .pin-entry {
+    gap: 7px;
+  }
+
+  .pin-pad {
+    gap: 7px;
+  }
+
+  .pin-pad button {
+    min-height: 50px;
+  }
+
+  .auth-submit {
+    min-height: 52px;
+  }
+
+  .footer-note {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .auth-content {
+    padding: 24px 20px;
+  }
+}

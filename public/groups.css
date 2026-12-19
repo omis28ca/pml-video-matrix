@@ -1,0 +1,70 @@
+.group-manage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.group-manage-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: #fff;
+}
+
+.group-manage-icon,
+.matrix-group-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: #dff1e6;
+  color: #285a47;
+}
+
+.group-manage-icon { width: 48px; height: 48px; }
+.group-manage-icon .icon { width: 25px; height: 25px; }
+.group-label { color: #4d7a68; font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.group-manage-card h2 { margin: 3px 0 6px; }
+.group-manage-card p { color: var(--muted); font-size: .85rem; }
+.group-manage-card strong { display: block; margin-top: 8px; color: #3e6557; font-size: .8rem; }
+.group-actions { display: flex; gap: 8px; }
+
+.matrix-group-card {
+  border: 2px solid #5b927a;
+  background: #eef8f1;
+}
+
+.matrix-group-target {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  min-height: 118px;
+  padding: 10px;
+  border-radius: 0;
+  background: linear-gradient(145deg, #eef8f1, #e2f2e8);
+  color: var(--ink);
+  text-align: left;
+}
+
+.matrix-group-target:hover { background: #dcefe3; }
+.matrix-group-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.matrix-group-icon { width: 31px; height: 31px; }
+.matrix-group-icon .icon { width: 18px; height: 18px; }
+.matrix-group-badge { padding: 3px 6px; border-radius: 999px; background: #285a47; color: #fff; font-size: .58rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+.matrix-group-target strong { overflow: hidden; font-size: .82rem; text-overflow: ellipsis; white-space: nowrap; }
+.matrix-group-target small { display: -webkit-box; overflow: hidden; color: #557267; font-size: .65rem; font-weight: 500; line-height: 1.35; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
+@media (max-width: 900px) {
+  .group-manage-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+  .group-manage-card { grid-template-columns: auto 1fr; }
+  .group-actions { grid-column: 1 / -1; }
+  .group-actions button { flex: 1; }
+}

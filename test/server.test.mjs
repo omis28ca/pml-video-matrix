@@ -33,15 +33,49 @@ function client(url) {
     return { status:response.status, body:await response.json() };
   };
 }
-test('new app accounts require exactly six digits and preserve a leading zero', async t => {
+test('new app accounts require four to six digits and preserve a leading zero', async t => {
   const directory = await temporary(t), {url} = await startServer(t,directory);
   const admin = client(url);
-  for (const password of ['12345','1234567','abc123','１２３４５６']) assert.equal((await admin('setup',{username:'owner',password})).status,400);
-  assert.equal((await admin('setup',{username:'owner',password:'012345'})).status,200);
+  for (const password of ['123','1234567','abc1','１２３４']) assert.equal((await admin('setup',{username:'owner',password})).status,400);
+  assert.equal((await admin('setup',{username:'owner',password:'0123'})).status,200);
   await admin('logout',{});
-  assert.equal((await admin('login',{username:'owner',password:'012345'})).status,200);
+  assert.equal((await admin('login',{password:'0123'})).status,200);
+  assert.equal((await admin('admin/user',{username:'duplicate',password:'0123',role:'staff'})).status,400);
   assert.equal((await admin('admin/user',{username:'staff',password:'long-old-password',role:'staff'})).status,400);
   assert.equal((await admin('recover-pin',{password:'654321',confirmPin:'654321'})).status,403);
+});
+
+test('administrators configure and verify the EPGtalk fallback without storing a key', async t => {
+  const directory = await temporary(t);
+  let requests = 0;
+  const mock = http.createServer((req,res) => {
+    requests++;
+    if (req.url.startsWith('/lineups?')) { res.statusCode = 503; return res.end('{}'); }
+    assert.equal(req.url, '/sports.json');
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({ guide:'Sports', updated:new Date().toISOString(), channels:[] }));
+  });
+  await new Promise(resolve => mock.listen(0,'127.0.0.1',resolve)); t.after(() => mock.close());
+  const mockBase = `http://127.0.0.1:${mock.address().port}`;
+  const {url} = await startServer(t,directory,{ EPGTALK_BASE_URL:mockBase, TVMEDIA_BASE_URL:mockBase, TVMEDIA_API_KEY:'test-only', TVMEDIA_ZIPCODE:'00000' });
+  const admin = client(url), staff = client(url);
+  assert.equal((await admin('setup',{username:'owner',password:'0123'})).status,200);
+  assert.equal((await admin('admin/tv-guide',{fallbackEnabled:true,fallbackGuide:'sports'})).status,200);
+  assert.equal(requests,1);
+  const guide = await admin('tv/lineup');
+  assert.equal(guide.status,200);
+  assert.equal(guide.body.provider,'epgtalk');
+  assert.equal(guide.body.primaryUnavailable,true);
+  assert.equal(requests,2);
+  const state = (await admin('state')).body;
+  assert.equal(state.tvGuideAdmin.fallbackEnabled,true);
+  assert.equal(state.tvGuideAdmin.fallbackGuide,'sports');
+  assert.equal((await admin('admin/user',{username:'staff',password:'5678',role:'staff'})).status,200);
+  await staff('login',{password:'5678'});
+  assert.equal((await staff('admin/tv-guide',{fallbackEnabled:false,fallbackGuide:'combined'})).status,403);
+  const stored = JSON.parse(await readFile(join(directory,'state.json'),'utf8'));
+  assert.deepEqual(stored.tvGuide,{fallbackEnabled:true,fallbackGuide:'sports'});
+  assert.ok(!JSON.stringify(stored).toLowerCase().includes('api_key'));
 });
 
 test('authenticated preview proxy returns image bytes without controller credentials and coalesces requests', async t => {
@@ -102,13 +136,14 @@ test('session authorization, stable IDs, revisions, groups, presets and durable 
   assert.equal((await admin('setup',{username:'owner',password:'028461'})).status,200);
   assert.equal((await admin('setup',{username:'second',password:'937286'})).status,409);
   assert.equal((await admin('admin/user',{username:'team',password:'573829',role:'staff'})).status,200);
-  assert.equal((await staff('login',{username:'team',password:'573829'})).status,200);
+  assert.equal((await staff('login',{password:'573829'})).status,200);
   assert.equal((await staff('admin/device',{id:'1095',name:'Bad',index:99,aliases:[]})).status,403);
   assert.equal((await staff('source-preview/1005')).status,409);
   assert.equal((await staff('source-preview/1095')).status,404);
   assert.equal((await admin('admin/device',{id:'1095',name:'Lobby TV',index:55,aliases:['Front TV']})).status,200);
   assert.equal((await admin('admin/device',{id:'1125',name:'Other',index:55,aliases:[]})).status,400);
-  assert.equal((await admin('admin/device',{id:'1005',name:'Cable Box 1',index:1,aliases:['Cable']})).status,200);
+  assert.equal((await admin('admin/device',{id:'1005',name:'Cable Box 1',index:1,aliases:['Cable'],icon:'tv'})).status,200);
+  assert.equal((await admin('admin/device',{id:'1011',name:'TX-2',index:2,aliases:[],icon:'invalid'})).status,400);
   assert.equal((await admin('admin/group',{name:'Lobby',deviceIds:['1095']})).status,200);
   let preview = await staff('preview',{command:'Show Cable on Front TV'});
   assert.equal(preview.body.routes[0].targetId,'1095');
@@ -126,6 +161,7 @@ test('session authorization, stable IDs, revisions, groups, presets and durable 
   assert.equal((await admin('admin/group',{name:'Blocked',deviceIds:['1095']},{Origin:'https://other.example'})).status,403);
   const saved = JSON.parse(await readFile(join(directory,'state.json'),'utf8'));
   assert.equal(saved.devices.find(d=>d.id === '1095').name,'Lobby TV');
+  assert.equal(saved.devices.find(d=>d.id === '1005').icon,'tv');
   assert.equal(saved.users.length,2);
   assert.ok(!JSON.stringify(saved).includes('028461'));
   const account = (await admin('state')).body.users.find(u => u.username === 'team');
@@ -185,7 +221,7 @@ test('interactive connection requires admin, discovers before enabling live, and
   const admin = client(url), staff = client(url);
   await admin('setup',{username:'owner',password:'028461'});
   await admin('admin/user',{username:'staff',password:'573829',role:'staff'});
-  await staff('login',{username:'staff',password:'573829'});
+  await staff('login',{password:'573829'});
   const connect = {url:`http://127.0.0.1:${mock.address().port}`,username:'admin',password:'test-controller-password'};
   assert.equal((await staff('admin/connect',connect)).status,403);
   assert.equal((await admin('admin/connect',connect)).status,400);

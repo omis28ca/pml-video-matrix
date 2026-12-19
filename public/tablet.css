@@ -1,5 +1,5 @@
 /* Tablet is the primary operating surface; desktop remains supported. */
-button,input,select,summary{touch-action:manipulation}button{-webkit-tap-highlight-color:transparent}.touch-review-bar{display:none}
+button,input,select,summary{touch-action:manipulation}button{-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}.touch-review-bar{display:none}
 @media(max-width:1366px),(pointer:coarse){
   button,.nav button,.filter-pills button,.suggestions button{min-height:52px;min-width:48px;font-size:1rem}
   .field input,.field select,input.control,select.control,.command-form input{min-height:52px;font-size:1rem}.field{font-size:1rem}.field small,.small,.notice,.side-panel p{font-size:.9375rem}
