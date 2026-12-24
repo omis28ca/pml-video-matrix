@@ -143,12 +143,15 @@ function showProgramTargets(stationId, startAt) {
     return `<label class="program-target-card"><input type="checkbox" name="destinations" value="screen:${esc(screen.id)}"><span class="program-target-icon">${icon('screen')}</span><span><strong>${esc(screen.name)}</strong><small>Screen ${screen.index}${source ? ` · ${esc(source.name)}` : ' · Ready'}</small></span><span class="program-target-check">✓</span></label>`;
   }).join('');
   const activeReservation = sourceId => (state.programReservations || []).find(item => item.sourceId === sourceId && item.status === 'active');
-  const boxTiles = (state.remoteBoxes || []).map((box, index) => {
+  const boxTiles = (state.remoteBoxes || []).map(box => {
     const watching = screens().filter(screen => screen.sourceId === box.sourceId), reserved = activeReservation(box.sourceId);
     const status = reserved ? `Reserved: ${reserved.title}` : watching.length ? `On ${watching.map(screen => screen.name).join(' · ')}` : 'Not on any screen';
-    return `<label class="program-target-card"><input type="radio" name="boxSourceId" value="${esc(box.sourceId)}" ${index === 0 ? 'required' : ''}><span class="program-target-icon">${icon('receiver')}</span><span><strong>${esc(box.name)}</strong><small>IR output ${box.channel}</small><em>${esc(status)}</em></span><span class="program-target-check">✓</span></label>`;
+    return `<label class="program-target-card"><input type="radio" name="boxSourceId" value="${esc(box.sourceId)}"><span class="program-target-icon">${icon('receiver')}</span><span><strong>${esc(box.name)}</strong><small>IR output ${box.channel}</small><em>${esc(status)}</em></span><span class="program-target-check">✓</span></label>`;
   }).join('');
-  modal('Choose screens and a box', `<form id="program-form" class="stack"><input type="hidden" name="stationId" value="${esc(stationId)}"><input type="hidden" name="startAt" value="${esc(startAt)}"><p class="muted small">Tap every destination where this program should play. Selecting a group includes all of its screens.</p><div class="program-target-grid">${groupTiles}${screenTiles}</div><div><h3>Xfinity box</h3><p class="muted small">Pick the box to tune to this channel. If other screens are watching that box, their channel changes too.</p></div><div class="program-target-grid">${boxTiles}</div></form>`, formFooter('Continue', 'program-form'));
+  // Box first: on a tablet the screen list is long enough to push anything below it out of sight.
+  // No native "required" here — the inputs are visually hidden, so the browser cannot show its prompt;
+  // the submit handler reports a missing box or screen instead.
+  modal('Choose a box and screens', `<form id="program-form" class="stack"><input type="hidden" name="stationId" value="${esc(stationId)}"><input type="hidden" name="startAt" value="${esc(startAt)}"><div><h3>1. Xfinity box</h3><p class="muted small">Pick the box to tune to this channel. If other screens are watching that box, their channel changes too.</p></div><div class="program-target-grid">${boxTiles}</div><div><h3>2. Screens</h3><p class="muted small">Tap every destination where this program should play. Selecting a group includes all of its screens.</p></div><div class="program-target-grid">${groupTiles}${screenTiles}</div></form>`, formFooter('Continue', 'program-form'));
 }
 async function mountHome() {
   if (!state.tvGuide?.configured) return;
@@ -471,7 +474,11 @@ document.addEventListener('submit', async event => {
         break;
       }
     }
-  } catch (error) { if (errorEl?.isConnected) errorEl.innerHTML = `<div class="error">${esc(error.message)}</div>`; else toast(error.message); }
+  } catch (error) {
+    // Dialog errors sit below long tile lists; bring them into view so the tap never looks ignored.
+    if (errorEl?.isConnected) { errorEl.innerHTML = `<div class="error">${esc(error.message)}</div>`; errorEl.scrollIntoView({ block:'nearest', behavior:'smooth' }); }
+    else toast(error.message);
+  }
   finally { if (submit?.isConnected) submit.disabled = false; }
 });
 try { const session = await api('session'); setupRequired = session.setupRequired; recoveryUsername = session.recoveryUsername; if (session.user && !recoveryUsername) await refresh(); else renderAuth(); }
