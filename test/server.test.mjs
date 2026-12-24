@@ -302,7 +302,7 @@ test('administrators can turn program reservations off: pending ones cancel, Pla
   assert.equal((await admin('admin/remote',{url:mockBase,boxes:[{channel:1,sourceId:free[0].id}]})).status,200);
   const guide = (await admin('tv/lineup')).body, programs = guide.channels[0].programs;
   const later = programs.find(program => program.title === 'Later Show'), onNow = programs.find(program => program.title === 'On Now');
-  const scheduledPlan = await admin('tv/program-preview',{ stationId:'10', startAt:later.startAt, targetIds:[target.id] });
+  const scheduledPlan = await admin('tv/program-preview',{ stationId:'10', startAt:later.startAt, targetIds:[target.id], sourceId:free[0].id });
   assert.equal(scheduledPlan.status,200);
   assert.equal((await admin('execute',{ token:scheduledPlan.body.token })).status,200);
   assert.equal((await admin('state')).body.programReservations.length,1);
@@ -317,11 +317,11 @@ test('administrators can turn program reservations off: pending ones cancel, Pla
   assert.equal(current.reservationsEnabled,false); assert.equal(current.programReservations.length,0);
   assert.equal(current.reservationHistory[0].status,'cancelled');
 
-  const refused = await staff('tv/program-preview',{ stationId:'10', startAt:later.startAt, targetIds:[target.id] });
+  const refused = await staff('tv/program-preview',{ stationId:'10', startAt:later.startAt, targetIds:[target.id], sourceId:free[0].id });
   assert.equal(refused.status,400); assert.match(refused.body.error,/turned off/);
   for (let attempt = 0; attempt < 2; attempt++) {
     // Without locking, the same box can be played again immediately.
-    const plan = await staff('tv/program-preview',{ stationId:'10', startAt:onNow.startAt, targetIds:[target.id] });
+    const plan = await staff('tv/program-preview',{ stationId:'10', startAt:onNow.startAt, targetIds:[target.id], sourceId:free[0].id });
     assert.equal(plan.status,200);
     const result = await staff('execute',{ token:plan.body.token });
     assert.equal(result.status,200); assert.ok(result.body.results.every(item => item.ok));
@@ -369,6 +369,8 @@ test('staff can pick the Xfinity box for a program; reserved or unmapped boxes a
   assert.equal(picked.body.program.assignments[0].sourceId,boxB.id);
   assert.deepEqual(picked.body.program.assignments[0].targetIds.sort(),[first.id, second.id].sort());
   assert.equal((await admin('tv/program-preview',{ stationId:'10', startAt:start('10','Seven Now'), targetIds:[first.id], sourceId:unmapped.id })).status,400);
+  const missing = await admin('tv/program-preview',{ stationId:'10', startAt:start('10','Seven Now'), targetIds:[first.id] });
+  assert.equal(missing.status,400); assert.match(missing.body.error,/Choose one of the mapped Xfinity boxes/);
 
   const booked = await admin('tv/program-preview',{ stationId:'10', startAt:start('10','Seven Later'), targetIds:[first.id], sourceId:boxA.id });
   assert.equal((await admin('execute',{ token:booked.body.token })).status,200);

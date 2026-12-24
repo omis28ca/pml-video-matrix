@@ -11,7 +11,7 @@ import { PreviewCache } from './lib/previews.mjs';
 import { TVMediaService } from './lib/tvmedia.mjs';
 import { EPGTalkService, epgTalkGuides } from './lib/epgtalk.mjs';
 import { IRHub, validateIRHubUrl, remoteButtons } from './lib/ir-hub.mjs';
-import { allocateCableBox, findGuideProgram, reservationState } from './lib/programs.mjs';
+import { checkCableBox, findGuideProgram, reservationState } from './lib/programs.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dataDir = process.env.STATE_DIR ? resolvePath(process.env.STATE_DIR) : join(root, '.data');
@@ -236,42 +236,13 @@ async function api(req, res, path) {
     if (scheduled && !locking) fail('Scheduling programs for later is turned off. Choose a program that is on now.');
     // Without reservations, existing bookings neither block boxes nor get shared.
     const pendingReservations = locking ? reservations().filter(item => ['scheduled','active'].includes(reservationState(item))) : [];
-    const boxes = mappedBoxes(), assignments = [], assignedTargets = new Set();
-    const conflictingReservation = box => pendingReservations.find(item => item.sourceId === box.sourceId && Date.parse(item.startAt) < Date.parse(program.endAt) && Date.parse(program.startAt) < Date.parse(item.endAt) && !(item.stationId === program.stationId && item.startAt === program.startAt));
-    const chosenBox = body.sourceId ? boxes.find(box => box.sourceId === String(body.sourceId)) : null;
-    if (body.sourceId && !chosenBox) fail('Choose one of the mapped Xfinity boxes, or Automatic.');
-    if (chosenBox) {
-      // Staff picked the box: every selected screen uses it, even if other screens are watching it too.
-      const reserved = conflictingReservation(chosenBox);
-      if (reserved) fail(`${chosenBox.name} is reserved for “${reserved.title}” during that time. Choose another box or Automatic.`);
-      const box = allocateCableBox({ boxes:[chosenBox], reservations:pendingReservations, program, targetIds, occupiedSourceIds:[] });
-      const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
-      assignments.push({ ...box, targetIds, keepCurrent:false, sharedReservationId:existing?.id || null });
-      targetIds.forEach(id => assignedTargets.add(id));
-    } else if (!scheduled) {
-      for (const box of boxes) {
-        const boxTargets = targetIds.filter(id => state.devices.find(device => device.id === id)?.sourceId === box.sourceId);
-        if (!boxTargets.length) continue;
-        const usedOutsideTargets = state.devices.some(device => device.kind === 'screen' && device.sourceId === box.sourceId && !targetIds.includes(device.id));
-        if (usedOutsideTargets || conflictingReservation(box)) continue;
-        const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
-        assignments.push({ ...box, targetIds:boxTargets, keepCurrent:true, sharedReservationId:existing?.id || null });
-        boxTargets.forEach(id => assignedTargets.add(id));
-      }
-    }
-    const remainingTargets = targetIds.filter(id => !assignedTargets.has(id));
-    if (remainingTargets.length) {
-      const occupiedSourceIds = state.devices.filter(device => device.kind === 'screen' && device.sourceId && !remainingTargets.includes(device.id)).map(device => device.sourceId);
-      const availableBoxes = boxes.filter(box => !assignments.some(assignment => assignment.sourceId === box.sourceId));
-      const box = allocateCableBox({ boxes:availableBoxes, reservations:pendingReservations, program, targetIds:remainingTargets, occupiedSourceIds });
-      const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
-      assignments.push({ ...box, targetIds:remainingTargets, keepCurrent:false, sharedReservationId:existing?.id || null });
-    }
-    const routes = assignments.flatMap(assignment => routePlan(state, assignment.sourceId, assignment.targetIds).routes);
+    // Staff always choose the box; every selected screen uses it, even if other screens are watching it too.
+    if (!mappedBoxes().length) fail('An administrator must map at least one Xfinity box in Administration → Remote.');
+    const box = checkCableBox({ box:mappedBoxes().find(item => item.sourceId === String(body.sourceId ?? '')), reservations:pendingReservations, program, targetIds });
     const plan = {
       title:program.title,
-      routes,
-      program:{ ...program, channelName:channel.callsign || channel.name, targetIds, scheduled, assignments:assignments.map(assignment => ({ boxName:assignment.name, sourceId:assignment.sourceId, irChannel:assignment.channel, targetIds:assignment.targetIds, keepCurrent:assignment.keepCurrent, shared:assignment.shared, sharedReservationId:assignment.sharedReservationId })) }
+      routes:routePlan(state, box.sourceId, targetIds).routes,
+      program:{ ...program, channelName:channel.callsign || channel.name, targetIds, scheduled, assignments:[{ boxName:box.name, sourceId:box.sourceId, irChannel:box.channel, targetIds, shared:box.shared, sharedReservationId:box.sharedReservationId }] }
     };
     if (plans.size > 1000) plans.clear();
     const token = randomUUID(); plans.set(token, { ...plan, revision:state.revision, userId:user.id, expires:Date.now() + 60000 });
