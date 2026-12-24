@@ -162,7 +162,7 @@ function controllerUrl(value) {
 function publicState(user) {
   const settings = tvGuideSettings();
   const publicReservations = reservations().filter(item => ['scheduled','active'].includes(reservationState(item))).map(({ error, results, ...item }) => ({ ...item, status:reservationState(item) }));
-  const base = { revision: state.revision, controller: state.controller, devices: state.devices, groups: state.groups, scenes: state.scenes, programReservations:publicReservations, reservationsEnabled:reservationsEnabled(), lastSync: state.lastSync, assistant: { mode: assistantConfigured() ? 'ai' : 'basic' }, tvGuide: { configured:tvMedia.configured || settings.fallbackEnabled, activeProvider:lastTvProvider }, remoteConfigured:Boolean(remoteSettings().url && mappedBoxes().length), user: { username: user.username, role: user.role } };
+  const base = { revision: state.revision, controller: state.controller, devices: state.devices, groups: state.groups, scenes: state.scenes, programReservations:publicReservations, reservationsEnabled:reservationsEnabled(), remoteBoxes:mappedBoxes().map(({ channel, sourceId, name }) => ({ channel, sourceId, name })), lastSync: state.lastSync, assistant: { mode: assistantConfigured() ? 'ai' : 'basic' }, tvGuide: { configured:tvMedia.configured || settings.fallbackEnabled, activeProvider:lastTvProvider }, remoteConfigured:Boolean(remoteSettings().url && mappedBoxes().length), user: { username: user.username, role: user.role } };
   if (user.role === 'admin') Object.assign(base, { users: state.users.map(({ hash, ...rest }) => rest), audit: state.audit, credentialsConfigured: Boolean(credentials.token || (credentials.username && credentials.password)), tvGuideAdmin:{ ...settings, primaryConfigured:tvMedia.configured, activeProvider:lastTvProvider, lastError:lastTvError }, remoteAdmin:{ ...remoteSettings(), status:lastRemoteStatus, checkedAt:lastRemoteCheck }, reservationHistory:reservations().slice(-100).reverse().map(item => ({ ...item, status:reservationState(item) })) });
   return base;
 }
@@ -237,13 +237,23 @@ async function api(req, res, path) {
     // Without reservations, existing bookings neither block boxes nor get shared.
     const pendingReservations = locking ? reservations().filter(item => ['scheduled','active'].includes(reservationState(item))) : [];
     const boxes = mappedBoxes(), assignments = [], assignedTargets = new Set();
-    if (!scheduled) {
+    const conflictingReservation = box => pendingReservations.find(item => item.sourceId === box.sourceId && Date.parse(item.startAt) < Date.parse(program.endAt) && Date.parse(program.startAt) < Date.parse(item.endAt) && !(item.stationId === program.stationId && item.startAt === program.startAt));
+    const chosenBox = body.sourceId ? boxes.find(box => box.sourceId === String(body.sourceId)) : null;
+    if (body.sourceId && !chosenBox) fail('Choose one of the mapped Xfinity boxes, or Automatic.');
+    if (chosenBox) {
+      // Staff picked the box: every selected screen uses it, even if other screens are watching it too.
+      const reserved = conflictingReservation(chosenBox);
+      if (reserved) fail(`${chosenBox.name} is reserved for “${reserved.title}” during that time. Choose another box or Automatic.`);
+      const box = allocateCableBox({ boxes:[chosenBox], reservations:pendingReservations, program, targetIds, occupiedSourceIds:[] });
+      const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
+      assignments.push({ ...box, targetIds, keepCurrent:false, sharedReservationId:existing?.id || null });
+      targetIds.forEach(id => assignedTargets.add(id));
+    } else if (!scheduled) {
       for (const box of boxes) {
         const boxTargets = targetIds.filter(id => state.devices.find(device => device.id === id)?.sourceId === box.sourceId);
         if (!boxTargets.length) continue;
         const usedOutsideTargets = state.devices.some(device => device.kind === 'screen' && device.sourceId === box.sourceId && !targetIds.includes(device.id));
-        const conflictingReservation = pendingReservations.some(item => item.sourceId === box.sourceId && Date.parse(item.startAt) < Date.parse(program.endAt) && Date.parse(program.startAt) < Date.parse(item.endAt) && !(item.stationId === program.stationId && item.startAt === program.startAt));
-        if (usedOutsideTargets || conflictingReservation) continue;
+        if (usedOutsideTargets || conflictingReservation(box)) continue;
         const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
         assignments.push({ ...box, targetIds:boxTargets, keepCurrent:true, sharedReservationId:existing?.id || null });
         boxTargets.forEach(id => assignedTargets.add(id));

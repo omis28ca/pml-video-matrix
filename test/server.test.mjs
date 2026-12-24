@@ -332,3 +332,48 @@ test('administrators can turn program reservations off: pending ones cancel, Pla
   assert.equal((await admin('admin/program-reservations',{enabled:true})).body.cancelled,0);
   assert.equal((await admin('state')).body.reservationsEnabled,true);
 });
+
+test('staff can pick the Xfinity box for a program; reserved or unmapped boxes are refused', async t => {
+  const directory = await temporary(t);
+  const minute = 60000, now = Date.now();
+  const utc = ms => new Date(ms).toISOString().slice(0,19).replace('T',' ');
+  const tv = http.createServer((req,res) => {
+    res.setHeader('Content-Type','application/json');
+    const path = req.url.split('?')[0];
+    if (path === '/lineups') return res.end(JSON.stringify([{ lineupID:'L1', lineupType:'CAB', providerName:'Comcast', lineupName:'Comcast Digital' }]));
+    if (path === '/lineups/L1') return res.end(JSON.stringify({ lineupID:'L1', stations:[{ stationID:10, number:'7', callsign:'SEVEN' }, { stationID:20, number:'9', callsign:'NINE' }] }));
+    if (path === '/lineups/L1/listings') return res.end(JSON.stringify([
+      { stationID:10, listDateTime:utc(now - 10 * minute), duration:60, showName:'Seven Now' },
+      { stationID:10, listDateTime:utc(now + 120 * minute), duration:60, showName:'Seven Later' },
+      { stationID:20, listDateTime:utc(now + 120 * minute), duration:60, showName:'Nine Later' }
+    ]));
+    if (path === '/api/status') return res.end(JSON.stringify({ hostname:'irhub-test', channels:4, channelAliases:['1','2','3','4'] }));
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise(resolve => tv.listen(0,'127.0.0.1',resolve)); t.after(() => tv.close());
+  const mockBase = `http://127.0.0.1:${tv.address().port}`;
+  const {url} = await startServer(t,directory,{ TVMEDIA_BASE_URL:mockBase, TVMEDIA_API_KEY:'test-only', TVMEDIA_ZIPCODE:'00000' });
+  const admin = client(url);
+  assert.equal((await admin('setup',{username:'owner',password:'2468'})).status,200);
+  const initial = (await admin('state')).body;
+  const [first, second] = initial.devices.filter(device => device.kind === 'screen');
+  const [boxA, boxB, unmapped] = initial.devices.filter(device => device.kind === 'source');
+  assert.equal((await admin('admin/remote',{url:mockBase,boxes:[{channel:1,sourceId:boxA.id},{channel:2,sourceId:boxB.id}]})).status,200);
+  assert.deepEqual((await admin('state')).body.remoteBoxes.map(box => box.sourceId), [boxA.id, boxB.id]);
+  const guide = (await admin('tv/lineup')).body;
+  const start = (station, title) => guide.channels.find(channel => channel.stationId === station).programs.find(program => program.title === title).startAt;
+
+  const picked = await admin('tv/program-preview',{ stationId:'10', startAt:start('10','Seven Now'), targetIds:[first.id, second.id], sourceId:boxB.id });
+  assert.equal(picked.status,200);
+  assert.equal(picked.body.program.assignments.length,1);
+  assert.equal(picked.body.program.assignments[0].sourceId,boxB.id);
+  assert.deepEqual(picked.body.program.assignments[0].targetIds.sort(),[first.id, second.id].sort());
+  assert.equal((await admin('tv/program-preview',{ stationId:'10', startAt:start('10','Seven Now'), targetIds:[first.id], sourceId:unmapped.id })).status,400);
+
+  const booked = await admin('tv/program-preview',{ stationId:'10', startAt:start('10','Seven Later'), targetIds:[first.id], sourceId:boxA.id });
+  assert.equal((await admin('execute',{ token:booked.body.token })).status,200);
+  const clash = await admin('tv/program-preview',{ stationId:'20', startAt:start('20','Nine Later'), targetIds:[second.id], sourceId:boxA.id });
+  assert.equal(clash.status,400); assert.match(clash.body.error,/reserved for “Seven Later”/);
+  const other = await admin('tv/program-preview',{ stationId:'20', startAt:start('20','Nine Later'), targetIds:[second.id], sourceId:boxB.id });
+  assert.equal(other.status,200); assert.equal(other.body.program.assignments[0].sourceId,boxB.id);
+});

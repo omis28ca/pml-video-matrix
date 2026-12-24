@@ -142,7 +142,14 @@ function showProgramTargets(stationId, startAt) {
     const source = device(screen.sourceId);
     return `<label class="program-target-card"><input type="checkbox" name="destinations" value="screen:${esc(screen.id)}"><span class="program-target-icon">${icon('screen')}</span><span><strong>${esc(screen.name)}</strong><small>Screen ${screen.index}${source ? ` · ${esc(source.name)}` : ' · Ready'}</small></span><span class="program-target-check">✓</span></label>`;
   }).join('');
-  modal('Choose screens or a group', `<form id="program-form" class="stack"><input type="hidden" name="stationId" value="${esc(stationId)}"><input type="hidden" name="startAt" value="${esc(startAt)}"><p class="muted small">Tap every destination where this program should play. Selecting a group includes all of its screens.</p><div class="program-target-grid">${groupTiles}${screenTiles}</div></form>`, formFooter('Continue', 'program-form'));
+  const activeReservation = sourceId => (state.programReservations || []).find(item => item.sourceId === sourceId && item.status === 'active');
+  const boxTiles = (state.remoteBoxes || []).map(box => {
+    const watching = screens().filter(screen => screen.sourceId === box.sourceId), reserved = activeReservation(box.sourceId);
+    const status = reserved ? `Reserved: ${reserved.title}` : watching.length ? `On ${watching.map(screen => screen.name).join(' · ')}` : 'Not on any screen';
+    return `<label class="program-target-card"><input type="radio" name="boxSourceId" value="${esc(box.sourceId)}"><span class="program-target-icon">${icon('receiver')}</span><span><strong>${esc(box.name)}</strong><small>IR output ${box.channel}</small><em>${esc(status)}</em></span><span class="program-target-check">✓</span></label>`;
+  }).join('');
+  const autoTile = `<label class="program-target-card"><input type="radio" name="boxSourceId" value="" checked><span class="program-target-icon">${icon('spark')}</span><span><strong>Automatic</strong><small>Recommended</small><em>Uses a box no other screen is watching</em></span><span class="program-target-check">✓</span></label>`;
+  modal('Choose screens and a box', `<form id="program-form" class="stack"><input type="hidden" name="stationId" value="${esc(stationId)}"><input type="hidden" name="startAt" value="${esc(startAt)}"><p class="muted small">Tap every destination where this program should play. Selecting a group includes all of its screens.</p><div class="program-target-grid">${groupTiles}${screenTiles}</div><div><h3>Xfinity box</h3><p class="muted small">Pick the box to tune, or let the app choose. Choosing a box that other screens are watching changes the channel for them too.</p></div><div class="program-target-grid">${autoTile}${boxTiles}</div></form>`, formFooter('Continue', 'program-form'));
 }
 async function mountHome() {
   if (!state.tvGuide?.configured) return;
@@ -282,7 +289,7 @@ function showPlan(plan) {
     const when = program.scheduled ? `${dateLabel(program.startAt)} at ${timeLabel(program.startAt)}` : 'Starts now';
     const action = program.scheduled ? `Schedule for ${timeLabel(program.startAt)}` : `Play on ${screenNames.length} screen${screenNames.length === 1 ? '' : 's'}`;
     const destinationCards = destinations.map(destination => `<div class="confirm-destination"><span>${icon(destination.kind === 'group' ? 'group' : 'screen')}</span><div><strong>${esc(destination.name)}</strong><small>${destination.kind === 'group' ? 'Screen group' : 'Screen'}</small></div></div>`).join('');
-    modal(program.scheduled ? 'Ready to schedule?' : 'Ready to play?', `<div class="program-confirm"><span class="badge ${plan.mode === 'simulation' ? 'demo' : ''}">${plan.mode === 'simulation' ? 'Simulation — no TVs will change' : when}</span><div class="program-confirm-show"><span>${icon('tv')}</span><div><small>Channel ${esc(program.channelNumber)} · ${esc(program.channelName)}</small><h2>${esc(plan.title)}</h2><p>${esc(when)}</p></div></div><div class="program-confirm-destinations"><small>Play on</small>${destinationCards}<p>${screenNames.length} screen${screenNames.length === 1 ? '' : 's'} total</p></div></div><form id="execute-form"><input type="hidden" name="token" value="${plan.token}"></form>`, formFooter(action, 'execute-form'));
+    modal(program.scheduled ? 'Ready to schedule?' : 'Ready to play?', `<div class="program-confirm"><span class="badge ${plan.mode === 'simulation' ? 'demo' : ''}">${plan.mode === 'simulation' ? 'Simulation — no TVs will change' : when}</span><div class="program-confirm-show"><span>${icon('tv')}</span><div><small>Channel ${esc(program.channelNumber)} · ${esc(program.channelName)}</small><h2>${esc(plan.title)}</h2><p>${esc(when)}</p></div></div><div class="program-confirm-destinations"><small>Play on</small>${destinationCards}<p>${screenNames.length} screen${screenNames.length === 1 ? '' : 's'} total</p></div><div class="program-confirm-destinations"><small>Xfinity box</small>${(program.assignments || []).map(assignment => `<div class="confirm-destination"><span>${icon('receiver')}</span><div><strong>${esc(assignment.boxName)}</strong><small>IR output ${esc(assignment.irChannel)}${assignment.keepCurrent ? ' · already on these screens' : ''}</small></div></div>`).join('')}</div></div><form id="execute-form"><input type="hidden" name="token" value="${plan.token}"></form>`, formFooter(action, 'execute-form'));
     return;
   }
   const routes = plan.routes.length ? `<div>${plan.routes.map(r => `<div class="route-row"><strong>${esc(r.targetName)}</strong><span>${esc(r.sourceName)}</span></div>`).join('')}</div>` : '';
@@ -426,7 +433,7 @@ document.addEventListener('submit', async event => {
           if (kind === 'screen') return [id];
           return kind === 'group' ? (state.groups.find(group => group.id === id)?.deviceIds || []) : [];
         }).filter(id => device(id)?.kind === 'screen');
-        const plan = await api('tv/program-preview', { stationId:values.stationId, startAt:values.startAt, targetIds:[...new Set(targetIds)] });
+        const plan = await api('tv/program-preview', { stationId:values.stationId, startAt:values.startAt, targetIds:[...new Set(targetIds)], ...(values.boxSourceId ? { sourceId:values.boxSourceId } : {}) });
         plan.destinations = selectedDestinations.map(value => {
           const [kind, id] = String(value).split(':');
           return kind === 'group' ? { kind, name:state.groups.find(group => group.id === id)?.name || 'Screen group' } : { kind:'screen', name:device(id)?.name || 'Screen' };
