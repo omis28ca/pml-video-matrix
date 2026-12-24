@@ -1,0 +1,52 @@
+.remote-view .loading-card{padding:40px 0}
+.remote-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:24px}
+.remote-tab{display:grid;gap:4px;text-align:left;background:white;border:1px solid var(--line);border-radius:13px;padding:14px 16px;font-weight:400;color:var(--ink)}
+.remote-tab:hover{background:white;border-color:#80aa98}
+.remote-tab strong{font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.remote-tab small{color:var(--muted);font-size:.78rem}
+.remote-tab.active{border:2px solid #357e65;box-shadow:0 0 0 2px #dcebdc;padding:13px 15px}
+.remote-layout{display:grid;grid-template-columns:340px minmax(0,1fr);gap:28px;align-items:start}
+.remote-side{align-content:start}
+.remote-side h2{margin-top:4px}
+
+/* The handset */
+.xr-remote{--key:#2a2f36;--key-hover:#363c45;--key-ink:#e9edf1;background:linear-gradient(180deg,#1b1f24,#121519);border-radius:46px;padding:26px 24px 30px;display:grid;gap:20px;box-shadow:0 18px 45px #10262a40,inset 0 1px 0 #ffffff14;color:var(--key-ink);user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.xr-head{display:flex;align-items:center;justify-content:space-between;padding:0 6px}
+.xr-brand{font-weight:700;letter-spacing:-.5px;font-size:1.15rem;color:#c9d0d8}
+.xr-key{min-height:0;min-width:0;border-radius:999px;background:var(--key);color:var(--key-ink);font-weight:600;font-size:.95rem;padding:0;height:46px;display:grid;place-items:center;box-shadow:inset 0 -2px 0 #0000004d,0 1px 0 #ffffff0d;transition:background .1s,transform .08s}
+.xr-key:hover{background:var(--key-hover)}
+.xr-key:active,.xr-key.xr-sending{transform:scale(.94);background:#4a5260}
+.xr-key:disabled{opacity:.28;cursor:not-allowed}
+.xr-key svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.xr-power{width:46px;background:#3a1f22;color:#ff6b6b}
+.xr-power:hover{background:#4b2529}
+.xr-row{display:grid;gap:10px}
+.xr-row-3{grid-template-columns:repeat(3,1fr)}
+.xr-row-4{grid-template-columns:repeat(4,1fr)}
+.xr-pill{height:38px;font-size:.8rem;letter-spacing:.3px}
+
+.xr-dpad{position:relative;width:210px;height:210px;margin:4px auto;border-radius:50%;background:radial-gradient(circle at 50% 50%,#1b1f24 34%,#2a2f36 35%);box-shadow:inset 0 -3px 0 #0000004d,0 1px 0 #ffffff0d}
+.xr-dpad .xr-key{position:absolute;background:transparent;box-shadow:none;width:64px;height:64px}
+.xr-dpad .xr-key:hover{background:#ffffff0f}
+.xr-dpad .xr-key:active,.xr-dpad .xr-key.xr-sending{background:#ffffff22}
+.xr-up{top:4px;left:73px}.xr-down{bottom:4px;left:73px}.xr-left{left:4px;top:73px}.xr-right{right:4px;top:73px}
+.xr-dpad .xr-ok{width:84px;height:84px;left:63px;top:63px;background:#3a414b;font-size:1.05rem;box-shadow:inset 0 -2px 0 #0000004d}
+.xr-dpad .xr-ok:hover{background:#454d58}
+
+.xr-rockers{display:grid;grid-template-columns:52px 1fr 52px;gap:12px;align-items:center}
+.xr-rocker{display:grid;gap:6px;justify-items:center;background:var(--key);border-radius:26px;padding:4px;box-shadow:inset 0 -2px 0 #0000004d}
+.xr-rocker span{font-size:.62rem;letter-spacing:1px;color:#9aa4ae;font-weight:700}
+.xr-rock{width:44px;height:44px;font-size:1.3rem;background:transparent;box-shadow:none}
+.xr-transport{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.xr-transport .xr-key{height:40px;font-size:.95rem}
+.xr-rec{color:#ff6b6b}
+
+.xr-keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;padding:0 10px}
+.xr-keypad .xr-key{height:50px;font-size:1.2rem;font-weight:500}
+.xr-colors .xr-key{height:30px;font-size:.75rem}
+.xr-a{color:#ffd65c}.xr-b{color:#7be08f}.xr-c{color:#ff8a8a}.xr-d{color:#7fb6ff}
+
+@media(max-width:1150px){.remote-layout{grid-template-columns:320px minmax(0,1fr);gap:20px}}
+@media(max-width:900px){.remote-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.remote-layout{grid-template-columns:1fr}.xr-remote{max-width:360px;width:100%;margin:0 auto}}
+@media(max-width:600px){.remote-tab{padding:11px 12px}.remote-tab.active{padding:10px 11px}.xr-remote{padding:22px 16px 26px;border-radius:38px}}
+@media(prefers-reduced-motion:reduce){.xr-key{transition:none}.xr-key:active,.xr-key.xr-sending{transform:none}}

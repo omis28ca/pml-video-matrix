@@ -235,3 +235,99 @@ test('interactive connection requires admin, discovers before enabling live, and
   assert.ok(!saved.includes('test-controller-password')); assert.ok(!saved.includes('ephemeral-test-token'));
   assert.ok(!JSON.stringify(publicState).includes('test-controller-password'));
 });
+
+test('signed-in staff can use the Xfinity remote; simulation never sends IR', async t => {
+  const directory = await temporary(t), sends = [];
+  const hub = http.createServer((req,res) => {
+    let body = ''; req.on('data', chunk => { body += chunk; }); req.on('end', () => {
+      res.setHeader('Content-Type','application/json');
+      if (req.url === '/api/status') return res.end(JSON.stringify({ hostname:'irhub-test', ip:'127.0.0.1', channels:4, channelAliases:['Channel 1','Channel 2','Channel 3','Channel 4'] }));
+      if (req.url === '/api/commands') return res.end(JSON.stringify({ XF_OK:{summary:'XMP 64b 0x1'}, XF_GUIDE:{summary:'? 0b 0x'}, XF_TV_MUTE:{summary:'NEC 32b 0x2'} }));
+      if (req.url === '/api/send') { sends.push(JSON.parse(body)); return res.end('{"ok":true}'); }
+      res.statusCode = 404; res.end('{"ok":false}');
+    });
+  });
+  await new Promise(resolve => hub.listen(0,'127.0.0.1',resolve)); t.after(() => hub.close());
+  const {url} = await startServer(t,directory);
+  const anonymous = client(url), admin = client(url), staff = client(url);
+  assert.equal((await anonymous('remote')).status,401);
+  assert.equal((await admin('setup',{username:'owner',password:'2468'})).status,200);
+  const unconfigured = await admin('remote');
+  assert.equal(unconfigured.body.configured,false); assert.equal(unconfigured.body.outputs.length,4);
+  assert.equal((await admin('remote/press',{channel:1,command:'XF_OK'})).status,200);
+  const source = (await admin('state')).body.devices.find(device => device.kind === 'source');
+  assert.equal((await admin('admin/remote',{url:`http://127.0.0.1:${hub.address().port}`,boxes:[{channel:3,sourceId:source.id}]})).status,200);
+  assert.equal((await admin('admin/user',{username:'bar',password:'1357',role:'staff'})).status,200);
+  assert.equal((await staff('login',{password:'1357'})).status,200);
+  const configured = await staff('remote');
+  assert.equal(configured.body.configured,true); assert.equal(configured.body.simulation,true);
+  assert.deepEqual(configured.body.available,['XF_OK']);
+  assert.equal(configured.body.outputs[2].name,source.name); assert.equal(configured.body.outputs[0].name,'Channel 1');
+  assert.equal((await staff('remote/press',{channel:3,command:'XF_TV_MUTE'})).status,400);
+  assert.equal((await staff('remote/press',{channel:5,command:'XF_OK'})).status,400);
+  assert.equal((await staff('remote/tune',{channel:3,number:'12a'})).status,400);
+  const pressed = await staff('remote/press',{channel:3,command:'XF_OK'});
+  assert.equal(pressed.status,200); assert.equal(pressed.body.simulated,true);
+  assert.equal((await staff('remote/tune',{channel:3,number:'724'})).body.simulated,true);
+  assert.equal(sends.length,0);
+});
+
+test('administrators can turn program reservations off: pending ones cancel, Play now still routes without locking', async t => {
+  const directory = await temporary(t);
+  const minute = 60000, now = Date.now();
+  const utc = ms => new Date(ms).toISOString().slice(0,19).replace('T',' ');
+  const tv = http.createServer((req,res) => {
+    res.setHeader('Content-Type','application/json');
+    const path = req.url.split('?')[0];
+    if (path === '/lineups') return res.end(JSON.stringify([{ lineupID:'L1', lineupType:'CAB', providerName:'Comcast', lineupName:'Comcast Digital' }]));
+    if (path === '/lineups/L1') return res.end(JSON.stringify({ lineupID:'L1', providerName:'Comcast', lineupName:'Comcast Digital', stations:[{ stationID:10, number:'7', callsign:'TEST' }] }));
+    if (path === '/lineups/L1/listings') return res.end(JSON.stringify([
+      { stationID:10, listDateTime:utc(now - 10 * minute), duration:60, showName:'On Now' },
+      { stationID:10, listDateTime:utc(now + 120 * minute), duration:60, showName:'Later Show' }
+    ]));
+    if (path === '/api/status') return res.end(JSON.stringify({ hostname:'irhub-test', channels:4, channelAliases:['1','2','3','4'] }));
+    res.statusCode = 404; res.end('{}');
+  });
+  await new Promise(resolve => tv.listen(0,'127.0.0.1',resolve)); t.after(() => tv.close());
+  const mockBase = `http://127.0.0.1:${tv.address().port}`;
+  const {url} = await startServer(t,directory,{ TVMEDIA_BASE_URL:mockBase, TVMEDIA_API_KEY:'test-only', TVMEDIA_ZIPCODE:'00000' });
+  const admin = client(url), staff = client(url);
+  assert.equal((await admin('setup',{username:'owner',password:'2468'})).status,200);
+  const initial = (await admin('state')).body;
+  assert.equal(initial.reservationsEnabled,true);
+  const screenList = initial.devices.filter(device => device.kind === 'screen'), target = screenList[0];
+  const free = initial.devices.filter(device => device.kind === 'source' && !screenList.some(screen => screen.id !== target.id && screen.sourceId === device.id));
+  assert.ok(free.length >= 1);
+  assert.equal((await admin('admin/remote',{url:mockBase,boxes:[{channel:1,sourceId:free[0].id}]})).status,200);
+  const guide = (await admin('tv/lineup')).body, programs = guide.channels[0].programs;
+  const later = programs.find(program => program.title === 'Later Show'), onNow = programs.find(program => program.title === 'On Now');
+  const scheduledPlan = await admin('tv/program-preview',{ stationId:'10', startAt:later.startAt, targetIds:[target.id] });
+  assert.equal(scheduledPlan.status,200);
+  assert.equal((await admin('execute',{ token:scheduledPlan.body.token })).status,200);
+  assert.equal((await admin('state')).body.programReservations.length,1);
+
+  assert.equal((await admin('admin/user',{username:'bar',password:'1357',role:'staff'})).status,200);
+  assert.equal((await staff('login',{password:'1357'})).status,200);
+  assert.equal((await staff('admin/program-reservations',{enabled:false})).status,403);
+  assert.equal((await admin('admin/program-reservations',{enabled:'no'})).status,400);
+  const off = await admin('admin/program-reservations',{enabled:false});
+  assert.equal(off.status,200); assert.equal(off.body.cancelled,1);
+  let current = (await admin('state')).body;
+  assert.equal(current.reservationsEnabled,false); assert.equal(current.programReservations.length,0);
+  assert.equal(current.reservationHistory[0].status,'cancelled');
+
+  const refused = await staff('tv/program-preview',{ stationId:'10', startAt:later.startAt, targetIds:[target.id] });
+  assert.equal(refused.status,400); assert.match(refused.body.error,/turned off/);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // Without locking, the same box can be played again immediately.
+    const plan = await staff('tv/program-preview',{ stationId:'10', startAt:onNow.startAt, targetIds:[target.id] });
+    assert.equal(plan.status,200);
+    const result = await staff('execute',{ token:plan.body.token });
+    assert.equal(result.status,200); assert.ok(result.body.results.every(item => item.ok));
+  }
+  current = (await admin('state')).body;
+  assert.equal(current.devices.find(device => device.id === target.id).sourceId, free[0].id);
+  assert.equal(current.programReservations.length,0); assert.equal(current.reservationHistory.length,1);
+  assert.equal((await admin('admin/program-reservations',{enabled:true})).body.cancelled,0);
+  assert.equal((await admin('state')).body.reservationsEnabled,true);
+});

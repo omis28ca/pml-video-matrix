@@ -10,7 +10,7 @@ import { Controller } from './lib/controller.mjs';
 import { PreviewCache } from './lib/previews.mjs';
 import { TVMediaService } from './lib/tvmedia.mjs';
 import { EPGTalkService, epgTalkGuides } from './lib/epgtalk.mjs';
-import { IRHub, validateIRHubUrl } from './lib/ir-hub.mjs';
+import { IRHub, validateIRHubUrl, remoteButtons } from './lib/ir-hub.mjs';
 import { allocateCableBox, findGuideProgram, reservationState } from './lib/programs.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -27,11 +27,32 @@ const previews = new PreviewCache(id => apiController().preview(id));
 const tvMedia = new TVMediaService({ apiKey:process.env.TVMEDIA_API_KEY, postalCode:process.env.TVMEDIA_ZIPCODE, baseUrl:process.env.TVMEDIA_BASE_URL });
 const epgTalk = new EPGTalkService({ baseUrl:process.env.EPGTALK_BASE_URL });
 let lastTvProvider = null, lastTvError = '', primaryRetryAt = 0;
-let lastRemoteStatus = null, lastRemoteCheck = null;
+let lastRemoteStatus = null, lastRemoteCheck = null, hubCommandsCache = null;
 const tvGuideSettings = () => ({ fallbackEnabled:state.tvGuide?.fallbackEnabled !== false, fallbackGuide:epgTalkGuides.has(state.tvGuide?.fallbackGuide) ? state.tvGuide.fallbackGuide : 'combined' });
 const remoteSettings = () => ({ url:typeof state.remote?.url === 'string' ? state.remote.url : '', boxes:Array.isArray(state.remote?.boxes) ? state.remote.boxes : [] });
 const reservations = () => Array.isArray(state.programReservations) ? state.programReservations : (state.programReservations = []);
+// When off, "Play now" still tunes and routes, but boxes are not locked and nothing can be scheduled.
+const reservationsEnabled = () => state.programSettings?.reservationsEnabled !== false;
 const mappedBoxes = () => remoteSettings().boxes.map(box => ({ ...box, name:state.devices.find(device => device.id === box.sourceId)?.name || `Xfinity box ${box.channel}` })).filter(box => state.devices.some(device => device.id === box.sourceId && device.kind === 'source'));
+const remoteOutputs = () => [1, 2, 3, 4].map(channel => {
+  const box = mappedBoxes().find(item => item.channel === channel);
+  return { channel, sourceId:box?.sourceId || null, name:box?.name || lastRemoteStatus?.aliases?.[channel - 1] || `IR output ${channel}` };
+});
+function remoteChannel(value) {
+  if (!Number.isInteger(value) || value < 1 || value > 4) fail('Choose IR output 1–4.');
+  return value;
+}
+function remoteHub() {
+  const { url } = remoteSettings();
+  if (!url) fail('The IR hub is not configured. An administrator can add it under Administration → Remote.', 409);
+  return new IRHub(url);
+}
+async function hubCommands(url) {
+  if (hubCommandsCache?.url === url && hubCommandsCache.expires > Date.now()) return hubCommandsCache.commands;
+  const commands = await new IRHub(url).commands();
+  hubCommandsCache = { url, commands, expires:Date.now() + 60000 };
+  return commands;
+}
 async function loadTvGuide({ refresh = false } = {}) {
   const settings = tvGuideSettings();
   let primaryError;
@@ -88,7 +109,7 @@ async function processScheduledPrograms() {
   for (const reservation of reservations()) {
     const status = reservationState(reservation, now);
     if (status === 'complete' && reservation.status !== 'complete') { reservation.status = 'complete'; changed = true; continue; }
-    if (reservation.status !== 'scheduled' || Date.parse(reservation.startAt) > now + 10000 || Date.parse(reservation.endAt) <= now) continue;
+    if (reservation.status !== 'scheduled' || !reservationsEnabled() || Date.parse(reservation.startAt) > now + 10000 || Date.parse(reservation.endAt) <= now) continue;
     try {
       const outcome = await runProgramReservation(reservation);
       reservation.results = outcome.results; changed = true;
@@ -141,7 +162,7 @@ function controllerUrl(value) {
 function publicState(user) {
   const settings = tvGuideSettings();
   const publicReservations = reservations().filter(item => ['scheduled','active'].includes(reservationState(item))).map(({ error, results, ...item }) => ({ ...item, status:reservationState(item) }));
-  const base = { revision: state.revision, controller: state.controller, devices: state.devices, groups: state.groups, scenes: state.scenes, programReservations:publicReservations, lastSync: state.lastSync, assistant: { mode: assistantConfigured() ? 'ai' : 'basic' }, tvGuide: { configured:tvMedia.configured || settings.fallbackEnabled, activeProvider:lastTvProvider }, remoteConfigured:Boolean(remoteSettings().url && mappedBoxes().length), user: { username: user.username, role: user.role } };
+  const base = { revision: state.revision, controller: state.controller, devices: state.devices, groups: state.groups, scenes: state.scenes, programReservations:publicReservations, reservationsEnabled:reservationsEnabled(), lastSync: state.lastSync, assistant: { mode: assistantConfigured() ? 'ai' : 'basic' }, tvGuide: { configured:tvMedia.configured || settings.fallbackEnabled, activeProvider:lastTvProvider }, remoteConfigured:Boolean(remoteSettings().url && mappedBoxes().length), user: { username: user.username, role: user.role } };
   if (user.role === 'admin') Object.assign(base, { users: state.users.map(({ hash, ...rest }) => rest), audit: state.audit, credentialsConfigured: Boolean(credentials.token || (credentials.username && credentials.password)), tvGuideAdmin:{ ...settings, primaryConfigured:tvMedia.configured, activeProvider:lastTvProvider, lastError:lastTvError }, remoteAdmin:{ ...remoteSettings(), status:lastRemoteStatus, checkedAt:lastRemoteCheck }, reservationHistory:reservations().slice(-100).reverse().map(item => ({ ...item, status:reservationState(item) })) });
   return base;
 }
@@ -211,15 +232,19 @@ async function api(req, res, path) {
     const { channel, program } = findGuideProgram(guide, body.stationId, body.startAt);
     if (Date.parse(program.endAt) <= Date.now()) fail('That program has already ended. Refresh the guide and choose another.');
     const scheduled = Date.parse(program.startAt) > Date.now() + 60000;
+    const locking = reservationsEnabled();
+    if (scheduled && !locking) fail('Scheduling programs for later is turned off. Choose a program that is on now.');
+    // Without reservations, existing bookings neither block boxes nor get shared.
+    const pendingReservations = locking ? reservations().filter(item => ['scheduled','active'].includes(reservationState(item))) : [];
     const boxes = mappedBoxes(), assignments = [], assignedTargets = new Set();
     if (!scheduled) {
       for (const box of boxes) {
         const boxTargets = targetIds.filter(id => state.devices.find(device => device.id === id)?.sourceId === box.sourceId);
         if (!boxTargets.length) continue;
         const usedOutsideTargets = state.devices.some(device => device.kind === 'screen' && device.sourceId === box.sourceId && !targetIds.includes(device.id));
-        const conflictingReservation = reservations().some(item => ['scheduled','active'].includes(reservationState(item)) && item.sourceId === box.sourceId && Date.parse(item.startAt) < Date.parse(program.endAt) && Date.parse(program.startAt) < Date.parse(item.endAt) && !(item.stationId === program.stationId && item.startAt === program.startAt));
+        const conflictingReservation = pendingReservations.some(item => item.sourceId === box.sourceId && Date.parse(item.startAt) < Date.parse(program.endAt) && Date.parse(program.startAt) < Date.parse(item.endAt) && !(item.stationId === program.stationId && item.startAt === program.startAt));
         if (usedOutsideTargets || conflictingReservation) continue;
-        const existing = reservations().find(item => ['scheduled','active'].includes(reservationState(item)) && item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
+        const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
         assignments.push({ ...box, targetIds:boxTargets, keepCurrent:true, sharedReservationId:existing?.id || null });
         boxTargets.forEach(id => assignedTargets.add(id));
       }
@@ -228,8 +253,8 @@ async function api(req, res, path) {
     if (remainingTargets.length) {
       const occupiedSourceIds = state.devices.filter(device => device.kind === 'screen' && device.sourceId && !remainingTargets.includes(device.id)).map(device => device.sourceId);
       const availableBoxes = boxes.filter(box => !assignments.some(assignment => assignment.sourceId === box.sourceId));
-      const box = allocateCableBox({ boxes:availableBoxes, reservations:reservations(), program, targetIds:remainingTargets, occupiedSourceIds });
-      const existing = reservations().find(item => ['scheduled','active'].includes(reservationState(item)) && item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
+      const box = allocateCableBox({ boxes:availableBoxes, reservations:pendingReservations, program, targetIds:remainingTargets, occupiedSourceIds });
+      const existing = pendingReservations.find(item => item.sourceId === box.sourceId && item.stationId === program.stationId && item.startAt === program.startAt);
       assignments.push({ ...box, targetIds:remainingTargets, keepCurrent:false, sharedReservationId:existing?.id || null });
     }
     const routes = assignments.flatMap(assignment => routePlan(state, assignment.sourceId, assignment.targetIds).routes);
@@ -274,7 +299,7 @@ async function api(req, res, path) {
     if (state.controller.mode === 'live' && !state.lastSync) fail('Discover and sync the live controller before routing.', 409);
     if (plan.program) {
       const program = plan.program;
-      const created = [], results = [];
+      const created = [], results = [], locking = reservationsEnabled();
       for (const assignment of program.assignments) {
         const shared = assignment.sharedReservationId ? reservations().find(item => item.id === assignment.sharedReservationId && ['scheduled','active'].includes(reservationState(item))) : null;
         if (shared) {
@@ -292,7 +317,9 @@ async function api(req, res, path) {
           sourceId:assignment.sourceId, irChannel:assignment.irChannel, boxName:assignment.boxName, targetIds:assignment.targetIds,
           status:program.scheduled ? 'scheduled' : 'active', shared:false, createdAt:new Date().toISOString(), createdBy:user.username
         };
-        reservations().push(reservation); created.push(reservation);
+        // Unlocked "Play now" still tunes and routes; it just isn't recorded as a reservation.
+        if (locking) reservations().push(reservation);
+        created.push(reservation);
         if (!program.scheduled) {
           try { results.push(...(await runProgramReservation(reservation)).results); }
           catch (error) { reservation.status = 'failed'; reservation.error = error.message; results.push(...assignment.targetIds.map(targetId => ({ targetId, targetName:state.devices.find(device => device.id === targetId)?.name || 'Screen', ok:false, error:error.message }))); }
@@ -314,6 +341,29 @@ async function api(req, res, path) {
     audit(user, 'route', { title: plan.title, results }); await save();
     return send(res, 200, { results, mode: state.controller.mode });
   }
+  if (path === '/api/remote' && req.method === 'GET') {
+    const { url } = remoteSettings();
+    let available = null, error = '';
+    if (url) { try { available = await hubCommands(url); } catch (e) { error = e.message; } }
+    return send(res, 200, { configured:Boolean(url), simulation:state.controller.mode === 'simulation', outputs:remoteOutputs(), available, error });
+  }
+  if (path === '/api/remote/press' && req.method === 'POST') {
+    const channel = remoteChannel(body.channel);
+    if (typeof body.command !== 'string' || !remoteButtons.has(body.command)) fail('Unsupported Xfinity remote button.');
+    if (state.controller.mode === 'simulation') return send(res, 200, { ok:true, simulated:true });
+    try { await remoteHub().send(channel, body.command); } catch (e) { fail(e.message, e.status || 502); }
+    return send(res, 200, { ok:true });
+  }
+  if (path === '/api/remote/tune' && req.method === 'POST') {
+    const channel = remoteChannel(body.channel);
+    const number = typeof body.number === 'string' ? body.number.trim() : '';
+    if (!/^\d{1,4}$/.test(number)) fail('Enter a channel number of up to four digits.');
+    const name = remoteOutputs()[channel - 1].name;
+    if (state.controller.mode === 'simulation') return send(res, 200, { ok:true, simulated:true });
+    try { await remoteHub().tune(channel, number); } catch (e) { fail(e.message, e.status || 502); }
+    audit(user, 'remote-tune', `${name}: channel ${number}.`); await save();
+    return send(res, 200, { ok:true });
+  }
   if (user.role !== 'admin') fail('Administrator access required.', 403);
   if (path === '/api/admin/remote' && req.method === 'POST') {
     const url = validateIRHubUrl(body.url);
@@ -332,6 +382,19 @@ async function api(req, res, path) {
     if (!reservation || !['scheduled','active'].includes(reservationState(reservation))) fail('That reservation is no longer active.', 404);
     reservation.status = 'cancelled'; reservation.cancelledAt = new Date().toISOString(); state.revision++;
     audit(user, 'program-cancel', `Cancelled ${reservation.title}.`); await save(); return send(res, 200, { ok:true });
+  }
+  if (path === '/api/admin/program-reservations' && req.method === 'POST') {
+    if (typeof body.enabled !== 'boolean') fail('Choose whether program reservations are on or off.');
+    let cancelled = 0;
+    if (!body.enabled) {
+      for (const item of reservations()) {
+        if (!['scheduled','active'].includes(reservationState(item))) continue;
+        item.status = 'cancelled'; item.cancelledAt = new Date().toISOString(); cancelled++;
+      }
+    }
+    state.programSettings = { ...state.programSettings, reservationsEnabled:body.enabled }; state.revision++;
+    audit(user, 'program-reservations', body.enabled ? 'Program reservations turned on.' : `Program reservations turned off${cancelled ? `; cancelled ${cancelled} pending reservation${cancelled === 1 ? '' : 's'}` : ''}. Screens and boxes were left as they are.`);
+    await save(); return send(res, 200, { ok:true, cancelled });
   }
   if (path === '/api/admin/tv-guide' && req.method === 'POST') {
     if (typeof body.fallbackEnabled !== 'boolean') fail('Choose whether the backup guide is enabled.');
@@ -419,7 +482,7 @@ async function api(req, res, path) {
   }
   fail('Endpoint not found.', 404);
 }
-const staticFiles = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/source-previews.js': ['source-previews.js', 'text/javascript'], '/previews.css': ['previews.css', 'text/css'], '/style.css': ['style.css', 'text/css'], '/tablet.css': ['tablet.css', 'text/css'], '/auth.css': ['auth.css', 'text/css'], '/matrix.css': ['matrix.css', 'text/css'], '/home.css': ['home.css', 'text/css'], '/groups.css': ['groups.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+const staticFiles = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/source-previews.js': ['source-previews.js', 'text/javascript'], '/remote.js': ['remote.js', 'text/javascript'], '/remote.css': ['remote.css', 'text/css'], '/previews.css': ['previews.css', 'text/css'], '/style.css': ['style.css', 'text/css'], '/tablet.css': ['tablet.css', 'text/css'], '/auth.css': ['auth.css', 'text/css'], '/matrix.css': ['matrix.css', 'text/css'], '/home.css': ['home.css', 'text/css'], '/groups.css': ['groups.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
 const server = http.createServer(async (req, res) => {
   res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: https://cdn.tvpassport.com https://zpmc.tmsimg.com https://a.espncdn.com; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");

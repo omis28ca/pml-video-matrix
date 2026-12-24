@@ -35,7 +35,7 @@ test('published unit/group shape discovers correctly, writes stable IDs, and che
     let result;
     if (req.url === '/api/v1/base') result = { model:'B-900-MOIP-4K-CTRL', version:'4.7.0' };
     else if (req.url === '/api/v1/moip/unit') result = { items:[1000,1090] };
-    else if (req.url === '/api/v1/moip/unit/1000') result = { associations: { group: { tx:[1005], rx:[] } }, status:{model:'B-900-MOIP-4K-TX'} };
+    else if (req.url === '/api/v1/moip/unit/1000') result = { associations: { group: { tx:[1005], rx:[] } }, status:{model:'B-900-MOIP-4K-TX',mac:'d46a91e193de'} };
     else if (req.url === '/api/v1/moip/unit/1090') result = { associations: { group: { rx:[1095], tx:[] } }, status:{model:'B-900-MOIP-4K-RX'} };
     else if (req.url === '/api/v1/moip/group_tx/1005') result = { id:1005, settings:{name:'Cable',index:1}, status:{state:'connected'} };
     else if (req.url === '/api/v1/moip/group_rx/1095') {
@@ -48,6 +48,7 @@ test('published unit/group shape discovers correctly, writes stable IDs, and che
   const client = new Controller({url:`http://127.0.0.1:${mock.address().port}`},{token:'test-jwt'});
   const discovered = await client.discover();
   assert.equal(discovered.devices.length,2); assert.equal(discovered.devices[1].kind,'screen');
+  assert.equal(discovered.devices[0].mac,'D4:6A:91:E1:93:DE'); assert.equal(discovered.devices[1].mac,null);
   await client.route('1095','1005');
   await client.updateDevice({...discovered.devices[1],name:'New Lobby',index:42});
   assert.equal(name,'New Lobby'); assert.equal(index,42);
