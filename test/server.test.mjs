@@ -379,3 +379,28 @@ test('staff can pick the Xfinity box for a program; reserved or unmapped boxes a
   const other = await admin('tv/program-preview',{ stationId:'20', startAt:start('20','Nine Later'), targetIds:[second.id], sourceId:boxB.id });
   assert.equal(other.status,200); assert.equal(other.body.program.assignments[0].sourceId,boxB.id);
 });
+
+test('administrators save a shared Screens page order; staff can read but not change it', async t => {
+  const directory = await temporary(t), {url} = await startServer(t,directory);
+  const admin = client(url), staff = client(url);
+  assert.equal((await admin('setup',{username:'owner',password:'2468'})).status,200);
+  const initial = (await admin('state')).body;
+  assert.deepEqual(initial.layout,{ sourceOrder:[], destinationOrder:[] });
+  const sourceIds = initial.devices.filter(device => device.kind === 'source').map(device => device.id).reverse();
+  const screenIds = initial.devices.filter(device => device.kind === 'screen').map(device => device.id);
+  assert.equal((await admin('admin/group',{ name:'Bar', deviceIds:[screenIds[0]] })).status,200);
+  const groupId = (await admin('state')).body.groups[0].id;
+  const destinationOrder = [screenIds[1], groupId, screenIds[0]];
+  assert.equal((await admin('admin/user',{username:'bar',password:'1357',role:'staff'})).status,200);
+  assert.equal((await staff('login',{password:'1357'})).status,200);
+  assert.equal((await staff('admin/layout',{ sourceOrder:sourceIds, destinationOrder })).status,403);
+  assert.equal((await admin('admin/layout',{ sourceOrder:[...sourceIds, 'nope'], destinationOrder })).status,400);
+  assert.equal((await admin('admin/layout',{ sourceOrder:[sourceIds[0], sourceIds[0]], destinationOrder })).status,400);
+  assert.equal((await admin('admin/layout',{ sourceOrder:[screenIds[0]], destinationOrder:[] })).status,400);
+  assert.equal((await admin('admin/layout',{ sourceOrder:'x', destinationOrder:[] })).status,400);
+  assert.equal((await admin('admin/layout',{ sourceOrder:sourceIds, destinationOrder })).status,200);
+  const saved = (await staff('state')).body.layout;
+  assert.deepEqual(saved,{ sourceOrder:sourceIds, destinationOrder });
+  assert.equal((await admin('admin/layout',{ sourceOrder:[], destinationOrder:[] })).status,200);
+  assert.deepEqual((await staff('state')).body.layout,{ sourceOrder:[], destinationOrder:[] });
+});

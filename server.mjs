@@ -162,7 +162,7 @@ function controllerUrl(value) {
 function publicState(user) {
   const settings = tvGuideSettings();
   const publicReservations = reservations().filter(item => ['scheduled','active'].includes(reservationState(item))).map(({ error, results, ...item }) => ({ ...item, status:reservationState(item) }));
-  const base = { revision: state.revision, controller: state.controller, devices: state.devices, groups: state.groups, scenes: state.scenes, programReservations:publicReservations, reservationsEnabled:reservationsEnabled(), remoteBoxes:mappedBoxes().map(({ channel, sourceId, name }) => ({ channel, sourceId, name })), lastSync: state.lastSync, assistant: { mode: assistantConfigured() ? 'ai' : 'basic' }, tvGuide: { configured:tvMedia.configured || settings.fallbackEnabled, activeProvider:lastTvProvider }, remoteConfigured:Boolean(remoteSettings().url && mappedBoxes().length), user: { username: user.username, role: user.role } };
+  const base = { revision: state.revision, controller: state.controller, devices: state.devices, groups: state.groups, scenes: state.scenes, programReservations:publicReservations, reservationsEnabled:reservationsEnabled(), remoteBoxes:mappedBoxes().map(({ channel, sourceId, name }) => ({ channel, sourceId, name })), layout:{ sourceOrder:state.layout?.sourceOrder || [], destinationOrder:state.layout?.destinationOrder || [] }, lastSync: state.lastSync, assistant: { mode: assistantConfigured() ? 'ai' : 'basic' }, tvGuide: { configured:tvMedia.configured || settings.fallbackEnabled, activeProvider:lastTvProvider }, remoteConfigured:Boolean(remoteSettings().url && mappedBoxes().length), user: { username: user.username, role: user.role } };
   if (user.role === 'admin') Object.assign(base, { users: state.users.map(({ hash, ...rest }) => rest), audit: state.audit, credentialsConfigured: Boolean(credentials.token || (credentials.username && credentials.password)), tvGuideAdmin:{ ...settings, primaryConfigured:tvMedia.configured, activeProvider:lastTvProvider, lastError:lastTvError }, remoteAdmin:{ ...remoteSettings(), status:lastRemoteStatus, checkedAt:lastRemoteCheck }, reservationHistory:reservations().slice(-100).reverse().map(item => ({ ...item, status:reservationState(item) })) });
   return base;
 }
@@ -363,6 +363,21 @@ async function api(req, res, path) {
     if (!reservation || !['scheduled','active'].includes(reservationState(reservation))) fail('That reservation is no longer active.', 404);
     reservation.status = 'cancelled'; reservation.cancelledAt = new Date().toISOString(); state.revision++;
     audit(user, 'program-cancel', `Cancelled ${reservation.title}.`); await save(); return send(res, 200, { ok:true });
+  }
+  if (path === '/api/admin/layout' && req.method === 'POST') {
+    // Shared display order for the Screens page. Empty lists restore the default order;
+    // anything not listed (e.g. newly discovered devices) is shown after the listed items.
+    const orderOf = (value, label, valid) => {
+      if (!Array.isArray(value) || value.length > 500 || value.some(id => typeof id !== 'string')) fail(`${label} order must be a list of IDs.`);
+      if (new Set(value).size !== value.length) fail(`${label} order lists an item twice.`);
+      if (value.some(id => !valid(id))) fail(`${label} order includes an unknown item. Refresh and try again.`);
+      return value;
+    };
+    const sourceOrder = orderOf(body.sourceOrder, 'Source', id => state.devices.some(device => device.id === id && device.kind === 'source'));
+    const destinationOrder = orderOf(body.destinationOrder, 'Screen', id => state.devices.some(device => device.id === id && device.kind === 'screen') || state.groups.some(group => group.id === id));
+    state.layout = { sourceOrder, destinationOrder }; state.revision++;
+    audit(user, 'layout', sourceOrder.length || destinationOrder.length ? 'Saved the source and screen order on the Screens page.' : 'Reset the Screens page to the default order.');
+    await save(); return send(res, 200, { ok:true });
   }
   if (path === '/api/admin/program-reservations' && req.method === 'POST') {
     if (typeof body.enabled !== 'boolean') fail('Choose whether program reservations are on or off.');

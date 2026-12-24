@@ -3,6 +3,7 @@ import { remoteView, mountRemote } from './remote.js';
 
 let stopSourcePreviews = () => {};
 const app = document.querySelector('#app'), dialog = document.querySelector('#dialog');
+let arranging = false, arrangeDrag = null;
 let state, page = 'home', adminTab = 'devices', filter = 'all', selectedSource = '', setupRequired = false, recoveryUsername = null, toastTimer, pointerDrag = null, suppressSourceClickUntil = 0, tvLineup = null, channelQuery = '', channelFilter = 'all', channelLimit = 80;
 const glyphs = {
  home: '<path d="m3 11 9-8 9 8"/><path d="M5 10v10h14V10M9 20v-6h6v6"/>',
@@ -73,7 +74,7 @@ function updateAuthPin() {
   if (submit) submit.disabled = Boolean(username && !username.value.trim()) || count < 4 || count > 6;
 }
 function renderAuth() {
-  stopSourcePreviews();
+  stopSourcePreviews(); arranging = false;
   const recovering = Boolean(recoveryUsername);
   const pinOnlyLogin = !recovering && !setupRequired;
   const title = recovering ? 'Choose your new PIN.' : setupRequired ? 'Make yourself at home.' : 'Welcome back.';
@@ -184,6 +185,18 @@ function renderApp() {
   app.querySelectorAll('[data-page]').forEach(button => button.setAttribute('aria-current', button.dataset.page === page ? 'page' : 'false'));
   updateSelection();
 }
+// Shared order arranged by an administrator. Items not in the saved order (e.g. newly
+// discovered devices) keep their default order after the arranged ones.
+function inLayoutOrder(items, order = []) {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return items.map((item, index) => ({ item, index }))
+    .sort((a, b) => (rank.get(a.item.id) ?? order.length + a.index) - (rank.get(b.item.id) ?? order.length + b.index))
+    .map(entry => entry.item);
+}
+function arrangeMoves(id, name, vertical) {
+  return `<span class="arrange-moves"><button type="button" data-arrange-move="-1" data-arrange-id="${esc(id)}" aria-label="Move ${esc(name)} ${vertical ? 'up' : 'earlier'}">${vertical ? '▲' : '◀'}</button><button type="button" data-arrange-move="1" data-arrange-id="${esc(id)}" aria-label="Move ${esc(name)} ${vertical ? 'down' : 'later'}">${vertical ? '▼' : '▶'}</button></span>`;
+}
+function arrangedIds(list) { return [...app.querySelectorAll(`[data-arrange-list="${list}"][data-arrange-item]`)].map(item => item.dataset.arrangeItem); }
 function visibleScreens() {
   return filter === 'all' ? screens() : screens().filter(d => state.groups.find(g => g.id === filter)?.deviceIds.includes(d.id));
 }
@@ -213,19 +226,30 @@ function showScreenPreview(screenId) {
 function screensPage() {
   const visible = screens();
   const aiReady = state.assistant?.mode === 'ai';
-  const groupCards = state.groups.map(group => {
+  const layout = state.layout || {};
+  const groupCard = group => {
     const members = group.deviceIds.map(id => device(id)).filter(item => item?.kind === 'screen');
+    if (arranging) return `<article class="matrix-screen-card matrix-group-card arrange-item" data-arrange-item="${esc(group.id)}" data-arrange-list="destinations"><div class="matrix-group-target"><span class="matrix-group-top"><span class="matrix-group-icon">${icon('group')}</span><span class="matrix-group-badge">Group</span></span><strong>${esc(group.name)}</strong><small>${members.length} screen${members.length === 1 ? '' : 's'}</small></div>${arrangeMoves(group.id, group.name, false)}</article>`;
     return `<article class="matrix-screen-card matrix-group-card" data-drop-group="${group.id}"><span class="drop-cue">Drop on group</span><button type="button" class="matrix-group-target" data-group="${group.id}" aria-label="Show the selected source on ${esc(group.name)} group containing ${members.length} screens"><span class="matrix-group-top"><span class="matrix-group-icon">${icon('group')}</span><span class="matrix-group-badge">Group</span></span><strong>${esc(group.name)}</strong><small>${members.length} screen${members.length === 1 ? '' : 's'} · ${members.map(member => esc(member.name)).join(', ') || 'Empty'}</small></button></article>`;
-  }).join('');
-  const screenCards = visible.map(screen => {
+  };
+  const screenCard = screen => {
     const source = device(screen.sourceId);
     const sourceSymbol = source ? `<span class="assigned-source-icon" title="${sourceIconLabel(source)} source">${icon(sourceIconName(source))}</span>` : '';
     const image = source && state.controller.mode === 'live' && source.controllerState !== 'unconnected'
-      ? `<img class="matrix-preview-image" src="/api/source-preview/${encodeURIComponent(source.id)}?revision=${state.revision}" alt="">`
+      ? `<img class="matrix-preview-image" src="/api/source-preview/${encodeURIComponent(source.id)}?revision=${state.revision}" alt="" draggable="false">`
       : `<span class="compact-preview-fallback">${icon(source ? sourceIconName(source) : 'screen')}</span>`;
+    if (arranging) return `<article class="matrix-screen-card arrange-item" data-arrange-item="${esc(screen.id)}" data-arrange-list="destinations"><div class="compact-preview">${image}${sourceSymbol}<span class="compact-playing ${source ? '' : 'ready'}">${source ? 'Playing' : 'Ready'}</span></div><div class="compact-screen-info"><strong>${esc(screen.name)}</strong><small>${source ? `${sourceIconLabel(source)} · ${esc(source.name)}` : 'No source'}</small></div>${arrangeMoves(screen.id, screen.name, false)}</article>`;
     return `<article class="matrix-screen-card" data-drop-screen="${screen.id}"><span class="drop-cue">Drop here</span><button type="button" class="compact-preview" data-preview-screen="${screen.id}" aria-label="Preview ${esc(screen.name)}">${image}${sourceSymbol}<span class="compact-playing ${source ? '' : 'ready'}">${source ? 'Playing' : 'Ready'}</span><span class="preview-eye">${icon('eye')}</span></button><button type="button" class="compact-screen-info" data-screen="${screen.id}" aria-label="Show the selected source on ${esc(screen.name)}. ${source ? `Currently playing ${sourceIconLabel(source)} source ${esc(source.name)}` : 'No source assigned'}"><strong>${esc(screen.name)}</strong><small>${source ? `${sourceIconLabel(source)} · ${esc(source.name)}` : 'No source'}</small></button></article>`;
-  }).join('');
-  return `<section class="page-title row between wrap"><div><div class="eyebrow">Lounge TV control</div><h1>Choose what plays where.</h1><p>Drag a source icon onto a screen or group, or tap a source and then a destination.</p></div><button class="ghost" data-action="refresh">${icon('refresh')} Refresh status</button></section>${state.controller.mode === 'simulation' ? '<div class="notice">Simulation mode is on. You can try the controls without changing a lounge TV.</div>' : `<div class="notice info">Controller ${esc(state.controller.url)} · Last synced ${esc(dateLabel(state.lastSync))}.</div>`}<div class="matrix-layout"><aside class="matrix-sources" aria-label="Available sources"><div class="matrix-heading"><div><span class="step-number">1</span><h2>Sources <span class="count">${sources().length}</span></h2></div><p>Drag an icon onto any destination.</p></div><div class="matrix-source-list">${sources().map((source, index) => `<button type="button" class="matrix-source-card ${selectedSource === source.id ? 'selected' : ''}" data-source="${source.id}" aria-pressed="${selectedSource === source.id}" aria-label="${sourceIconLabel(source)} icon, ${esc(source.name)}. Tap to select or drag to a destination."><span class="matrix-source-thumb tone${index % 3}" title="${sourceIconLabel(source)}">${icon(sourceIconName(source))}</span><span class="matrix-source-name"><strong>${esc(source.name)}</strong><small>${sourceIconLabel(source)}${source.controllerState === 'unconnected' ? ' · Offline' : ''}</small></span></button>`).join('')}</div></aside><section class="matrix-destinations" aria-label="Available screens and groups"><div class="matrix-heading"><div><span class="step-number">2</span><h2>Available screens <span class="count">${visible.length} screens${state.groups.length ? ` · ${state.groups.length} group${state.groups.length === 1 ? '' : 's'}` : ''}</span></h2></div></div><div class="matrix-route-hint"><strong id="source-choice">${esc(device(selectedSource) ? `${sourceIconLabel(device(selectedSource))} icon selected — now tap a screen or group` : 'Choose a source icon, then tap a screen or group')}</strong><span>Or drag a source icon directly onto a destination.</span></div><div class="matrix-screen-grid">${groupCards}${screenCards}</div></section></div><section class="matrix-chat-card" aria-labelledby="lounge-assistant-title"><header class="matrix-chat-header"><span class="matrix-chat-avatar">${icon('spark')}</span><div><h2 id="lounge-assistant-title">Lounge assistant</h2><p>Describe what you want to play and where.</p></div><span class="matrix-chat-status ${aiReady ? '' : 'basic'}">${aiReady ? 'AI ready' : 'Basic mode'}</span></header><div class="matrix-chat-conversation" role="log" aria-live="polite"><div class="matrix-chat-message assistant"><span class="matrix-chat-avatar small">${icon('spark')}</span><p>${aiReady ? 'Tell me naturally what you want to show—even if you do not know the exact source name. ' : ''}For example: “Put the TV on RX-4.” I’ll let you review the routing before anything changes.</p></div></div><form id="command-form" class="matrix-chat-composer"><textarea id="command" name="command" aria-label="Message the lounge assistant" placeholder="Message the lounge assistant…" maxlength="500" rows="2" required autocomplete="off"></textarea><button class="primary" type="submit">${icon('send')}<span>Send</span></button></form><div id="command-error" class="inline-error" role="alert"></div></section>`;
+  };
+  const destinationCards = inLayoutOrder([...state.groups.map(group => ({ id:group.id, group })), ...visible.map(screen => ({ id:screen.id, screen }))], layout.destinationOrder)
+    .map(item => item.group ? groupCard(item.group) : screenCard(item.screen)).join('');
+  const sourceCard = (source, index) => arranging
+    ? `<div class="matrix-source-card arrange-item" data-arrange-item="${esc(source.id)}" data-arrange-list="sources"><span class="matrix-source-thumb tone${index % 3}">${icon(sourceIconName(source))}</span><span class="matrix-source-name"><strong>${esc(source.name)}</strong><small>${sourceIconLabel(source)}${source.controllerState === 'unconnected' ? ' · Offline' : ''}</small></span>${arrangeMoves(source.id, source.name, true)}</div>`
+    : `<button type="button" class="matrix-source-card ${selectedSource === source.id ? 'selected' : ''}" data-source="${source.id}" aria-pressed="${selectedSource === source.id}" aria-label="${sourceIconLabel(source)} icon, ${esc(source.name)}. Tap to select or drag to a destination."><span class="matrix-source-thumb tone${index % 3}" title="${sourceIconLabel(source)}">${icon(sourceIconName(source))}</span><span class="matrix-source-name"><strong>${esc(source.name)}</strong><small>${sourceIconLabel(source)}${source.controllerState === 'unconnected' ? ' · Offline' : ''}</small></span></button>`;
+  const sourceCards = inLayoutOrder(sources(), layout.sourceOrder).map(sourceCard).join('');
+  const titleActions = arranging ? '' : `<div class="row">${isAdmin() ? `<button class="ghost" data-action="arrange">${icon('scenes')} Arrange</button>` : ''}<button class="ghost" data-action="refresh">${icon('refresh')} Refresh status</button></div>`;
+  const arrangeBar = arranging ? `<div class="notice info arrange-bar"><div><strong>Arrange mode.</strong> Drag sources and screens into the order you want, or use the arrows. The saved order is shown on every tablet. Routing is paused until you finish.</div><div class="row wrap"><button class="primary" data-action="arrange-save">Save order</button><button class="ghost" data-action="arrange-reset">Reset to default</button><button class="ghost" data-action="arrange-cancel">Cancel</button></div></div>` : '';
+  return `<section class="page-title row between wrap"><div><div class="eyebrow">Lounge TV control</div><h1>Choose what plays where.</h1><p>Drag a source icon onto a screen or group, or tap a source and then a destination.</p></div>${titleActions}</section>${arrangeBar}${state.controller.mode === 'simulation' ? '<div class="notice">Simulation mode is on. You can try the controls without changing a lounge TV.</div>' : `<div class="notice info">Controller ${esc(state.controller.url)} · Last synced ${esc(dateLabel(state.lastSync))}.</div>`}<div class="matrix-layout"><aside class="matrix-sources" aria-label="Available sources"><div class="matrix-heading"><div><span class="step-number">1</span><h2>Sources <span class="count">${sources().length}</span></h2></div><p>Drag an icon onto any destination.</p></div><div class="matrix-source-list">${sourceCards}</div></aside><section class="matrix-destinations" aria-label="Available screens and groups"><div class="matrix-heading"><div><span class="step-number">2</span><h2>Available screens <span class="count">${visible.length} screens${state.groups.length ? ` · ${state.groups.length} group${state.groups.length === 1 ? '' : 's'}` : ''}</span></h2></div></div><div class="matrix-route-hint"><strong id="source-choice">${esc(device(selectedSource) ? `${sourceIconLabel(device(selectedSource))} icon selected — now tap a screen or group` : 'Choose a source icon, then tap a screen or group')}</strong><span>Or drag a source icon directly onto a destination.</span></div><div class="matrix-screen-grid">${destinationCards}</div></section></div><section class="matrix-chat-card" aria-labelledby="lounge-assistant-title"><header class="matrix-chat-header"><span class="matrix-chat-avatar">${icon('spark')}</span><div><h2 id="lounge-assistant-title">Lounge assistant</h2><p>Describe what you want to play and where.</p></div><span class="matrix-chat-status ${aiReady ? '' : 'basic'}">${aiReady ? 'AI ready' : 'Basic mode'}</span></header><div class="matrix-chat-conversation" role="log" aria-live="polite"><div class="matrix-chat-message assistant"><span class="matrix-chat-avatar small">${icon('spark')}</span><p>${aiReady ? 'Tell me naturally what you want to show—even if you do not know the exact source name. ' : ''}For example: “Put the TV on RX-4.” I’ll let you review the routing before anything changes.</p></div></div><form id="command-form" class="matrix-chat-composer"><textarea id="command" name="command" aria-label="Message the lounge assistant" placeholder="Message the lounge assistant…" maxlength="500" rows="2" required autocomplete="off"></textarea><button class="primary" type="submit">${icon('send')}<span>Send</span></button></form><div id="command-error" class="inline-error" role="alert"></div></section>`;
 }
 function presetsPage() {
   return `<section class="page-title row between wrap"><div><div class="eyebrow">The usual, in one tap</div><h1>A setting for every occasion.</h1><p>Save a favorite setup and bring it back whenever you need it.</p></div>${isAdmin() ? '<button class="primary" data-action="new-scene">Save a preset</button>' : ''}</section>${state.scenes.length ? `<div class="preset-grid">${state.scenes.map(s => `<article class="preset-card"><div class="row between"><div class="preset-art">${icon('scenes')}</div>${isAdmin() ? `<button class="ghost" data-delete="${s.id}" data-collection="scenes" aria-label="Delete ${esc(s.name)}">✕</button>` : ''}</div><h2>${esc(s.name)}</h2><p class="muted small">${s.routes.length} screen${s.routes.length !== 1 ? 's' : ''} · saved routing</p><button class="primary" data-scene="${s.id}">Review preset</button></article>`).join('')}</div>` : `<div class="empty-state">${icon('scenes')}<h2>Your favorites belong here.</h2><p>${isAdmin() ? 'Set up your screens, then capture their current routing—or create a preset that puts one source on a group of screens.' : 'An administrator can save your lounge’s favorite screen arrangements here.'}</p>${isAdmin() ? '<button class="primary" data-action="new-scene">Create your first preset</button>' : ''}</div>`}`;
@@ -307,7 +331,13 @@ document.addEventListener('click', async event => {
       else if (input.value.length < 6) input.value += el.dataset.pinKey;
       input.dispatchEvent(new Event('input', { bubbles: true })); input.focus();
     }
-    else if (el.dataset.page) { page = el.dataset.page; renderApp(); window.scrollTo({top:0,behavior:'auto'}); }
+    else if (el.dataset.page) { page = el.dataset.page; arranging = false; renderApp(); window.scrollTo({top:0,behavior:'auto'}); }
+    else if (el.dataset.arrangeMove) {
+      const item = el.closest('[data-arrange-item]'), list = item?.dataset.arrangeList;
+      const siblings = [...item.parentElement.children].filter(child => child.dataset.arrangeList === list), index = siblings.indexOf(item);
+      const neighbor = siblings[index + Number(el.dataset.arrangeMove)];
+      if (neighbor) { Number(el.dataset.arrangeMove) < 0 ? neighbor.before(item) : neighbor.after(item); el.focus(); }
+    }
     else if (el.dataset.adminTab) { adminTab = el.dataset.adminTab; renderApp(); window.scrollTo({top:0,behavior:'auto'}); }
     else if (el.dataset.channelFilter) { channelFilter = el.dataset.channelFilter; channelLimit = 80; renderApp(); }
     else if (el.dataset.channelGuide) showChannelGuide(el.dataset.channelGuide);
@@ -330,6 +360,14 @@ document.addEventListener('click', async event => {
       case 'refresh': el.disabled = true; if (state.controller.mode === 'live') await api('refresh', {}); await refresh(); toast(state.controller.mode === 'simulation' ? 'Simulation status refreshed.' : 'Controller status refreshed.'); break;
       case 'refresh-tv': el.disabled = true; tvLineup = await api('tv/refresh', {}); renderTvGuide(); toast('TV guide refreshed.'); break;
       case 'more-channels': channelLimit += 80; renderTvGuide(); break;
+      case 'arrange': arranging = true; selectedSource = ''; renderApp(); break;
+      case 'arrange-cancel': arranging = false; renderApp(); break;
+      case 'arrange-save': case 'arrange-reset': {
+        el.disabled = true;
+        const reset = el.dataset.action === 'arrange-reset';
+        await api('admin/layout', reset ? { sourceOrder:[], destinationOrder:[] } : { sourceOrder:arrangedIds('sources'), destinationOrder:arrangedIds('destinations') });
+        arranging = false; await refresh(); toast(reset ? 'Screens page reset to the default order.' : 'Order saved for every tablet.'); break;
+      }
       case 'sync': el.disabled = true; await api('admin/sync', {}); await refresh(); toast('Controller inventory synchronized.'); break;
     }
   } catch (error) { if (dialog.open) document.querySelector('#dialog-error').innerHTML = `<div class="error">${esc(error.message)}</div>`; else toast(error.message); }
@@ -402,6 +440,28 @@ document.addEventListener('pointerup', async event => {
   }
 });
 document.addEventListener('pointercancel', clearDragUi);
+// Arrange mode: drag a card within its own list (sources, or screens and groups) to reorder it.
+document.addEventListener('pointerdown', event => {
+  if (!arranging || event.button !== 0 || event.target.closest?.('[data-arrange-move]')) return;
+  const item = event.target.closest?.('[data-arrange-item]'); if (!item) return;
+  arrangeDrag = { pointerId:event.pointerId, item, list:item.dataset.arrangeList, startX:event.clientX, startY:event.clientY, moved:false };
+});
+document.addEventListener('pointermove', event => {
+  if (!arrangeDrag || arrangeDrag.pointerId !== event.pointerId) return;
+  if (!arrangeDrag.moved && Math.hypot(event.clientX - arrangeDrag.startX, event.clientY - arrangeDrag.startY) < 8) return;
+  arrangeDrag.moved = true; arrangeDrag.item.classList.add('arrange-dragging'); event.preventDefault();
+  // The dragged card is under the finger, so look past it for the card being hovered.
+  const over = document.elementsFromPoint(event.clientX, event.clientY).map(element => element.closest(`[data-arrange-list="${arrangeDrag.list}"][data-arrange-item]`)).find(element => element && element !== arrangeDrag.item);
+  if (!over || over.parentElement !== arrangeDrag.item.parentElement) return;
+  const siblings = [...over.parentElement.children];
+  siblings.indexOf(arrangeDrag.item) < siblings.indexOf(over) ? over.after(arrangeDrag.item) : over.before(arrangeDrag.item);
+}, { passive:false });
+const endArrangeDrag = event => {
+  if (!arrangeDrag || arrangeDrag.pointerId !== event.pointerId) return;
+  arrangeDrag.item.classList.remove('arrange-dragging'); arrangeDrag = null;
+};
+document.addEventListener('pointerup', endArrangeDrag);
+document.addEventListener('pointercancel', endArrangeDrag);
 document.addEventListener('change', event => {
   if (event.target.id === 'quick-source') { selectedSource = event.target.value; updateSelection(); }
   if (event.target.id === 'scene-mode') document.querySelector('#scene-route-fields').hidden = event.target.value === 'true';
