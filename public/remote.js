@@ -1,14 +1,15 @@
 // Xfinity remote emulator: one virtual remote per IR hub output (1–4).
 const storageKey = 'pml-remote-output';
 const labels = {
-  XF_POWER:'Power', XF_GUIDE:'Guide', XF_MENU:'Menu', XF_INFO:'Info', XF_SEARCH:'Search',
+  XF_POWER:'Box power', XF_ALL_POWER:'All power', XF_TV_POWER:'TV power', XF_TV_INPUT:'TV input', XF_TV_VOL_UP:'Volume up', XF_TV_VOL_DOWN:'Volume down', XF_TV_MUTE:'Mute', XF_SWAP:'Swap',
+  XF_GUIDE:'Guide', XF_MENU:'Menu', XF_INFO:'Info', XF_SEARCH:'Search',
   XF_UP:'Up', XF_DOWN:'Down', XF_LEFT:'Left', XF_RIGHT:'Right', XF_OK:'OK', XF_EXIT:'Exit', XF_LAST:'Last', XF_FAV:'Favorites',
   XF_CH_UP:'Channel up', XF_CH_DOWN:'Channel down', XF_PAGE_UP:'Page up', XF_PAGE_DOWN:'Page down',
   XF_REWIND:'Rewind', XF_PLAY:'Play', XF_PAUSE:'Pause', XF_FF:'Fast forward', XF_STOP:'Stop', XF_REC:'Record',
   XF_A:'A', XF_B:'B', XF_C:'C', XF_D:'D'
 };
 for (let digit = 0; digit < 10; digit++) labels[`XF_NUM_${digit}`] = String(digit);
-const keyMap = { ArrowUp:'XF_UP', ArrowDown:'XF_DOWN', ArrowLeft:'XF_LEFT', ArrowRight:'XF_RIGHT', Enter:'XF_OK', Escape:'XF_EXIT', Backspace:'XF_LAST', PageUp:'XF_CH_UP', PageDown:'XF_CH_DOWN', g:'XF_GUIDE', i:'XF_INFO', m:'XF_MENU' };
+const keyMap = { ArrowUp:'XF_UP', ArrowDown:'XF_DOWN', ArrowLeft:'XF_LEFT', ArrowRight:'XF_RIGHT', Enter:'XF_OK', Escape:'XF_EXIT', Backspace:'XF_LAST', PageUp:'XF_CH_UP', PageDown:'XF_CH_DOWN', '+':'XF_TV_VOL_UP', '=':'XF_TV_VOL_UP', '-':'XF_TV_VOL_DOWN', g:'XF_GUIDE', i:'XF_INFO', m:'XF_MENU', u:'XF_TV_MUTE' };
 
 export function remoteView() {
   return `<section class="page-title"><div class="eyebrow">Xfinity boxes</div><h1>Remote control</h1><p>Use any of the four cable boxes as if you were holding its remote.</p></section><div class="remote-view"><div class="loading-card muted">Connecting to the IR hub…</div></div>`;
@@ -53,20 +54,23 @@ export function mountRemote(root, state, { esc, toast, onSessionExpired }) {
       info.error ? `<div class="notice remove-margin">${esc(info.error)} Buttons are shown but may not work.</div>` : '',
       program ? `<div class="notice remove-margin"><strong>In use:</strong> ${esc(program.title)} on channel ${esc(program.channelNumber)} until ${esc(new Date(program.endAt).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }))}. Changing the channel changes it for everyone watching.</div>` : ''
     ].join('');
+    const power = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>';
     const arrow = path => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
     root.innerHTML = `<div class="remote-tabs" role="tablist" aria-label="Xfinity boxes">${tabs}</div>
 <div class="remote-layout">
   <div class="xr-remote" role="group" aria-label="Remote for ${esc(current.name)}">
-    <div class="xr-head"><span class="xr-brand">xfinity</span>${key('XF_POWER', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>', 'xr-power')}</div>
-    <div class="xr-row xr-row-4">${key('XF_SEARCH', 'Search', 'xr-pill')}${key('XF_GUIDE', 'Guide', 'xr-pill')}${key('XF_MENU', 'Menu', 'xr-pill')}${key('XF_INFO', 'Info', 'xr-pill')}</div>
+    <div class="xr-head"><span class="xr-brand">xfinity</span></div>
+    <div class="xr-row xr-row-3 xr-powers">${key('XF_TV_POWER', `${power}<small>TV</small>`, 'xr-power')}${key('XF_ALL_POWER', `${power}<small>All</small>`, 'xr-power xr-power-all')}${key('XF_POWER', `${power}<small>Box</small>`, 'xr-power')}</div>
+    <div class="xr-row xr-row-4">${key('XF_TV_INPUT', 'Input', 'xr-pill')}${key('XF_SEARCH', 'Search', 'xr-pill')}${key('XF_SWAP', 'Swap', 'xr-pill')}${key('XF_TV_MUTE', 'Mute', 'xr-pill')}</div>
+    <div class="xr-row xr-row-3">${key('XF_GUIDE', 'Guide', 'xr-pill')}${key('XF_MENU', 'Menu', 'xr-pill')}${key('XF_INFO', 'Info', 'xr-pill')}</div>
     <div class="xr-dpad">
       ${key('XF_UP', arrow('m6 15 6-6 6 6'), 'xr-up')}${key('XF_LEFT', arrow('m15 6-6 6 6 6'), 'xr-left')}${key('XF_OK', 'OK', 'xr-ok')}${key('XF_RIGHT', arrow('m9 6 6 6-6 6'), 'xr-right')}${key('XF_DOWN', arrow('m6 9 6 6 6-6'), 'xr-down')}
     </div>
-    <div class="xr-row xr-row-3">${key('XF_LAST', 'Last', 'xr-pill')}${key('XF_FAV', 'Fav', 'xr-pill')}${key('XF_EXIT', 'Exit', 'xr-pill')}</div>
+    <div class="xr-row xr-row-2">${key('XF_LAST', 'Last', 'xr-pill')}${key('XF_EXIT', 'Exit', 'xr-pill')}</div>
     <div class="xr-rockers">
+      <div class="xr-rocker">${key('XF_TV_VOL_UP', '+', 'xr-rock')}<span>VOL</span>${key('XF_TV_VOL_DOWN', '−', 'xr-rock')}</div>
+      <div class="xr-transport">${key('XF_REWIND', '«')}${key('XF_PLAY', '▶')}${key('XF_FF', '»')}${key('XF_STOP', '■')}${key('XF_PAUSE', 'Ⅱ')}${key('XF_REC', '●', 'xr-rec')}${key('XF_PAGE_UP', 'Pg ▲', 'xr-small')}${key('XF_PAGE_DOWN', 'Pg ▼', 'xr-small')}${key('XF_FAV', 'Fav', 'xr-small')}</div>
       <div class="xr-rocker">${key('XF_CH_UP', '+', 'xr-rock')}<span>CH</span>${key('XF_CH_DOWN', '−', 'xr-rock')}</div>
-      <div class="xr-transport">${key('XF_REWIND', '«')}${key('XF_PLAY', '▶')}${key('XF_FF', '»')}${key('XF_STOP', '■')}${key('XF_PAUSE', 'Ⅱ')}${key('XF_REC', '●', 'xr-rec')}</div>
-      <div class="xr-rocker">${key('XF_PAGE_UP', '+', 'xr-rock')}<span>PAGE</span>${key('XF_PAGE_DOWN', '−', 'xr-rock')}</div>
     </div>
     <div class="xr-keypad">${[1,2,3,4,5,6,7,8,9].map(digit => key(`XF_NUM_${digit}`, String(digit))).join('')}<span></span>${key('XF_NUM_0', '0')}<span></span></div>
     <div class="xr-row xr-row-4 xr-colors">${key('XF_A', 'A', 'xr-a')}${key('XF_B', 'B', 'xr-b')}${key('XF_C', 'C', 'xr-c')}${key('XF_D', 'D', 'xr-d')}</div>
@@ -77,7 +81,7 @@ export function mountRemote(root, state, { esc, toast, onSessionExpired }) {
       ${notices}
       <form id="remote-tune-form" class="stack"><label class="field"><span>Go to channel</span><input name="number" inputmode="numeric" pattern="[0-9]{1,4}" maxlength="4" placeholder="e.g. 724" autocomplete="off" required><small>Sends Exit, the digits and OK — the same sequence the TV guide uses.</small></label><button class="primary" type="submit">Change channel</button></form>
     </section>
-    <p class="footer-note">Keyboard: arrows, Enter (OK), Esc (Exit), Backspace (Last), digits, Page Up/Down (channel), G (Guide), I (Info), M (Menu). Buttons shown faded are not programmed on the IR hub; they can be learned on the hub’s web page.</p>
+    <p class="footer-note">Keyboard: arrows, Enter (OK), Esc (Exit), Backspace (Last), digits, Page Up/Down (channel), + / − (volume), U (mute), G (Guide), I (Info), M (Menu). A faded button means the IR hub does not list that command.</p>
   </aside>
 </div>`;
   }

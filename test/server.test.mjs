@@ -242,7 +242,7 @@ test('signed-in staff can use the Xfinity remote; simulation never sends IR', as
     let body = ''; req.on('data', chunk => { body += chunk; }); req.on('end', () => {
       res.setHeader('Content-Type','application/json');
       if (req.url === '/api/status') return res.end(JSON.stringify({ hostname:'irhub-test', ip:'127.0.0.1', channels:4, channelAliases:['Channel 1','Channel 2','Channel 3','Channel 4'] }));
-      if (req.url === '/api/commands') return res.end(JSON.stringify({ XF_OK:{summary:'XMP 64b 0x1'}, XF_GUIDE:{summary:'? 0b 0x'}, XF_TV_MUTE:{summary:'NEC 32b 0x2'} }));
+      if (req.url === '/api/commands') return res.end(JSON.stringify({ XF_OK:{summary:'XMP 64b 0x1'}, XF_GUIDE:{summary:'? 0b 0x'}, XF_TV_MUTE:{summary:'NEC 32b 0x2'}, MY_CUSTOM:{summary:'NEC 32b 0x3'} }));
       if (req.url === '/api/send') { sends.push(JSON.parse(body)); return res.end('{"ok":true}'); }
       res.statusCode = 404; res.end('{"ok":false}');
     });
@@ -261,13 +261,14 @@ test('signed-in staff can use the Xfinity remote; simulation never sends IR', as
   assert.equal((await staff('login',{password:'1357'})).status,200);
   const configured = await staff('remote');
   assert.equal(configured.body.configured,true); assert.equal(configured.body.simulation,true);
-  assert.deepEqual(configured.body.available,['XF_OK']);
+  assert.deepEqual(configured.body.available,['XF_OK','XF_GUIDE','XF_TV_MUTE']);
   assert.equal(configured.body.outputs[2].name,source.name); assert.equal(configured.body.outputs[0].name,'Channel 1');
-  assert.equal((await staff('remote/press',{channel:3,command:'XF_TV_MUTE'})).status,400);
+  assert.equal((await staff('remote/press',{channel:3,command:'MY_CUSTOM'})).status,400);
   assert.equal((await staff('remote/press',{channel:5,command:'XF_OK'})).status,400);
   assert.equal((await staff('remote/tune',{channel:3,number:'12a'})).status,400);
   const pressed = await staff('remote/press',{channel:3,command:'XF_OK'});
   assert.equal(pressed.status,200); assert.equal(pressed.body.simulated,true);
+  assert.equal((await staff('remote/press',{channel:2,command:'XF_TV_MUTE'})).body.simulated,true);
   assert.equal((await staff('remote/tune',{channel:3,number:'724'})).body.simulated,true);
   assert.equal(sends.length,0);
 });

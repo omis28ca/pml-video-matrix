@@ -18,9 +18,14 @@
 .xr-key:active,.xr-key.xr-sending{transform:scale(.94);background:#4a5260}
 .xr-key:disabled{opacity:.28;cursor:not-allowed}
 .xr-key svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-.xr-power{width:46px;background:#3a1f22;color:#ff6b6b}
-.xr-power:hover{background:#4b2529}
+.xr-power{height:52px;border-radius:16px;background:#2b2226;color:#ff8c8c;display:flex;flex-direction:column;gap:1px;align-items:center;justify-content:center}
+.xr-power svg{width:19px;height:19px}
+.xr-power small{font-size:.62rem;letter-spacing:.8px;text-transform:uppercase;color:#c9b1b1;font-weight:700}
+.xr-power:hover{background:#3a2a2f}
+.xr-power-all{background:#4a1f24;color:#ff6b6b}
+.xr-power-all:hover{background:#5a252b}
 .xr-row{display:grid;gap:10px}
+.xr-row-2{grid-template-columns:repeat(2,1fr)}
 .xr-row-3{grid-template-columns:repeat(3,1fr)}
 .xr-row-4{grid-template-columns:repeat(4,1fr)}
 .xr-pill{height:38px;font-size:.8rem;letter-spacing:.3px}
@@ -39,6 +44,7 @@
 .xr-rock{width:44px;height:44px;font-size:1.3rem;background:transparent;box-shadow:none}
 .xr-transport{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
 .xr-transport .xr-key{height:40px;font-size:.95rem}
+.xr-transport .xr-small{font-size:.72rem;letter-spacing:.3px}
 .xr-rec{color:#ff6b6b}
 
 .xr-keypad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px 16px;padding:0 10px}
